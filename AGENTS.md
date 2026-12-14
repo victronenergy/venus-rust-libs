@@ -17,8 +17,8 @@ the public victronenergy repositories.
 
 ## Build and test
 
-- `rust-version` in Cargo.toml is the minimum Rust: use nothing newer, and
-  don't raise it without a reason.
+- `rust-version` in Cargo.toml is the Rust that the Venus OS releases we
+  build for ship: use nothing newer. Raise it only when they move on.
 - `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
 - `cargo test -- --include-ignored`. The ignored tests run velib against a
   private dbus-daemon, with Python services on it. They need dbus-daemon,
@@ -27,7 +27,7 @@ the public victronenergy repositories.
   needs dbus-python, PyGObject, lxml and psutil.
   `.github/workflows/ci.yml` sets this up.
 - The tests run on the default runtime, async-io. For tokio, check that it
-  builds: `cargo check -p velib --no-default-features --features tokio,blocking-api`.
+  builds: `cargo clippy -p velib --no-default-features --features tokio,blocking-api --all-targets -- -D warnings`.
 - GX devices are armv7: also build for `armv7-unknown-linux-gnueabihf`.
 
 ## Writing
