@@ -534,6 +534,7 @@ fn instruction_status(id: Id, status: InstructionStatus, now: DateTime<Utc>) -> 
 }
 
 /// A message in S2's JSON; for JSON that isn't one, the reception status to answer it with.
+#[allow(clippy::result_large_err, reason = "Ok is as large: both are a Message")]
 pub fn parse(json: &str) -> Result<Message, Message> {
     serde_json::from_str(json).map_err(|e| {
         let subject = serde_json::from_str::<serde_json::Value>(json)
@@ -651,7 +652,7 @@ mod tests {
 
     fn status_of(out: &[Message]) -> Vec<InstructionStatus> {
         let status = |m: &Message| match m {
-            Message::InstructionStatusUpdate(u) => Some(u.status_type.clone()),
+            Message::InstructionStatusUpdate(u) => Some(u.status_type),
             _ => None,
         };
         out.iter().filter_map(status).collect()
