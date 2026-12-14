@@ -1,5 +1,5 @@
-//! Follows a service on D-Bus and writes its items: GetItems once, then its ItemsChanged or
-//! PropertiesChanged signals. Also follows which services with a prefix are there.
+//! Follows a service on D-Bus and writes its items: GetItems once, then its ItemsChanged or PropertiesChanged signals. Also follows which
+//! services with a prefix are there.
 
 use crate::{BUS_ITEM, Items, number, values};
 use futures_lite::StreamExt;
@@ -38,8 +38,7 @@ fn name_owner_changed<'m>() -> zbus::Result<match_rule::Builder<'m>> {
         .member("NameOwnerChanged")
 }
 
-/// The name, old and new owner of a NameOwnerChanged signal; an owner is empty where there is
-/// none.
+/// The name, old and new owner of a NameOwnerChanged signal; an owner is empty where there is none.
 fn owners(msg: &Message) -> Option<(String, String, String)> {
     msg.body().deserialize().ok()
 }
@@ -51,9 +50,8 @@ pub enum Change {
     Removed { name: String, owner: String },
 }
 
-/// Follows the services whose names start with a prefix, as velib_python's DbusMonitor and
-/// aiovelib's Monitor do: an Added for each on the bus, then each change. Read it or
-/// drop it: zbus stops reading the bus once its queue is full.
+/// Follows the services whose names start with a prefix, as velib_python's DbusMonitor and aiovelib's Monitor do: an Added for each on the
+/// bus, then each change. Read it or drop it: zbus stops reading the bus once its queue is full.
 pub struct Services {
     prefix: String,
     signals: MessageStream,
@@ -64,8 +62,8 @@ pub struct Services {
 
 impl Services {
     pub async fn new(conn: &Connection, prefix: &str) -> zbus::Result<Self> {
-        // The namespace keeps out the unique names, one for each connection. It matches whole
-        // elements only, so the prefix's last element is left to starts_with.
+        // The namespace keeps out the unique names, one for each connection. It matches whole elements only, so the prefix's last element
+        // is left to starts_with.
         let namespace = prefix.rsplit_once('.').map_or(prefix, |(ns, _)| ns);
         let rule = name_owner_changed()?.arg0ns(namespace)?.build();
         let signals = MessageStream::for_match_rule(rule, conn, None).await?;
@@ -104,8 +102,8 @@ impl Services {
     }
 }
 
-/// Takes a new owner of `name` into `owners`; the changes it makes. None where `owners` holds
-/// another old owner, as for the signals that came during ListNames.
+/// Takes a new owner of `name` into `owners`; the changes it makes. None where `owners` holds another old owner, as for the signals that
+/// came during ListNames.
 fn apply(owners: &mut HashMap<String, String>, name: String, old: &str, new: &str) -> Vec<Change> {
     if owners.get(&name).map_or("", String::as_str) != old {
         return Vec::new();
@@ -125,9 +123,8 @@ fn apply(owners: &mut HashMap<String, String>, name: String, old: &str, new: &st
     changes
 }
 
-/// The values a signal changes. velib_python sends ItemsChanged for the changes made in a
-/// `with service:` block, and PropertiesChanged on the item's path for any other change, as
-/// localsettings does for every change.
+/// The values a signal changes. velib_python sends ItemsChanged for the changes made in a `with service:` block, and PropertiesChanged on
+/// the item's path for any other change, as localsettings does for every change.
 fn changed(msg: &Message) -> Option<Items> {
     let header = msg.header();
     let dict = match header.member()?.as_str() {
@@ -138,17 +135,16 @@ fn changed(msg: &Message) -> Option<Items> {
     Some(values(dict))
 }
 
-/// The service's items as the client knows them. Never locked during a D-Bus call: the task
-/// that follows the signals takes it, and zbus stops reading the bus, also the call's reply,
-/// once that task's queue is full.
+/// The service's items as the client knows them. Never locked during a D-Bus call: the task that follows the signals takes it, and zbus
+/// stops reading the bus, also the call's reply, once that task's queue is full.
 #[derive(Default)]
 struct Cache {
     /// The service is on the bus: GetItems only then
     on_bus: bool,
     /// None until GetItems, and again after the service's owner changes
     items: Option<Items>,
-    /// The changes that came while GetItems ran, to take after its reply. Applied in order
-    /// they leave each item at its last value, also where the reply had it already.
+    /// The changes that came while GetItems ran, to take after its reply. Applied in order they leave each item at its last value, also
+    /// where the reply had it already.
     pending: Option<Vec<Items>>,
 }
 
@@ -161,8 +157,8 @@ impl Cache {
         }
     }
 
-    /// Takes GetItems' reply, and the changes since it was asked for; None where the owner
-    /// changed meanwhile, so the reply may be the old owner's.
+    /// Takes GetItems' reply, and the changes since it was asked for; None where the owner changed meanwhile, so the reply may be the old
+    /// owner's.
     fn fetched(&mut self, mut items: Items) -> Option<&Items> {
         for changed in self.pending.take()? {
             items.extend(changed);
@@ -182,9 +178,8 @@ pub struct Client {
 }
 
 impl Client {
-    /// Follows the service's changes, and forgets its items when its owner changes so that the
-    /// next read fetches them again. Reads fail without a call while the service is not on the
-    /// bus.
+    /// Follows the service's changes, and forgets its items when its owner changes so that the next read fetches them again. Reads fail
+    /// without a call while the service is not on the bus.
     pub async fn new(conn: &Connection, service: &str) -> zbus::Result<Self> {
         let changes = MatchRule::builder()
             .msg_type(Type::Signal)
@@ -283,8 +278,7 @@ impl Client {
         self.with_items(|items| items.get(path).and_then(|v| v.try_clone().ok())).await
     }
 
-    /// Takes a value the service reported otherwise, such as in a method reply, ahead of its
-    /// signal.
+    /// Takes a value the service reported otherwise, such as in a method reply, ahead of its signal.
     pub(crate) fn remember(&self, path: &str, value: OwnedValue) {
         let changed = Items::from([(path.to_string(), value)]);
         self.cache.lock().unwrap().change(changed);

@@ -1,5 +1,4 @@
-//! Settings that last, kept by localsettings (com.victronenergy.settings), and the device
-//! instances it hands out.
+//! Settings that last, kept by localsettings (com.victronenergy.settings), and the device instances it hands out.
 
 use crate::Client;
 use std::collections::HashMap;
@@ -77,8 +76,7 @@ impl Settings {
         }
     }
 
-    /// The device instance for `ident`: the one assigned before, or `preferred` if that is free
-    /// in `class`, or the next free one.
+    /// The device instance for `ident`: the one assigned before, or `preferred` if that is free in `class`, or the next free one.
     pub async fn device_instance(&self, ident: &str, class: &str, preferred: i32) -> zbus::Result<i32> {
         let path = instance_path(ident);
         let value = self.add(&[Setting::new(&path, format!("{class}:{preferred}"))]).await?;

@@ -1,5 +1,5 @@
-//! A private D-Bus daemon, and Python services on it.
-//! Needs dbus-daemon, and python3 with aiovelib and dbus-fast or dbus-next on PYTHONPATH.
+//! A private D-Bus daemon, and Python services on it. Needs dbus-daemon, and python3 with aiovelib and dbus-fast or dbus-next on
+//! PYTHONPATH.
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Write};
@@ -70,8 +70,8 @@ impl Bus {
 }
 
 impl Bus {
-    /// Runs localsettings (`$LOCALSETTINGS`, the folder of localsettings) on the bus, with its
-    /// settings in a new folder, once it is on the bus.
+    /// Runs localsettings (`$LOCALSETTINGS`, the folder of localsettings) on the bus, with its settings in a new folder, once it is on the
+    /// bus.
     pub fn localsettings(&self) -> Script {
         let script = std::env::var("LOCALSETTINGS").expect("LOCALSETTINGS: the localsettings folder") + "/localsettings.py";
         static N: AtomicUsize = AtomicUsize::new(0);

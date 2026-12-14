@@ -1,7 +1,6 @@
-//! Operation Mode Based Control: a standby mode, and a charging mode per phase count: on one
-//! phase, on three, or both for an AC EVSE that switches phases. Each charging mode has a power
-//! range, in which the instruction's factor picks the power. The transitions and timers are those
-//! of the EV Charging Station in dbus-mqtt-integrations, but every mode leads to every other.
+//! Operation Mode Based Control: a standby mode, and a charging mode per phase count: on one phase, on three, or both for an AC EVSE that
+//! switches phases. Each charging mode has a power range, in which the instruction's factor picks the power. The transitions and timers are
+//! those of the EV Charging Station in dbus-mqtt-integrations, but every mode leads to every other.
 
 use crate::{IDLE, Offer, quantity};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -54,8 +53,8 @@ impl Ombc {
         }
     }
 
-    /// Makes the charging modes for the offer, and keeps the mode and the power as near as they
-    /// allow. The scheduled instructions for a mode that is gone are dropped; their ids.
+    /// Makes the charging modes for the offer, and keeps the mode and the power as near as they allow. The scheduled instructions for a
+    /// mode that is gone are dropped; their ids.
     pub fn offer(&mut self, offer: Offer) -> Vec<Id> {
         let power = self.power();
         self.modes = offer.modes();
@@ -69,8 +68,8 @@ impl Ombc {
         dropped.into_iter().map(|i: Instruction| i.id).collect()
     }
 
-    /// Starts in the mode that runs `power` on `phases`, so that a charging car isn't stopped
-    /// first; in standby below half the least charging power, and at a meter's idle reading.
+    /// Starts in the mode that runs `power` on `phases`, so that a charging car isn't stopped first; in standby below half the least
+    /// charging power, and at a meter's idle reading.
     pub fn activate(&mut self, power: f64, phases: Option<u8>) {
         self.clear();
         self.timers.clear();
@@ -109,8 +108,7 @@ impl Ombc {
             diagnostic_label: Some(label(phases).into()),
             id: self.ids[label(phases)].clone(),
             power_ranges: vec![PowerRange {
-                // Standby, without phases of its own, takes those of the mode with the
-                // most phases
+                // Standby, without phases of its own, takes those of the mode with the most phases
                 commodity_quantity: quantity(phases.unwrap_or(self.modes.last().map_or(1, |m| m.0))),
                 start_of_range: start,
                 end_of_range: end,
@@ -161,8 +159,7 @@ impl Ombc {
         }
     }
 
-    /// Executes the instruction, or keeps it for its execution time. Rejected where its mode is
-    /// unknown or its factor outside 0 to 1.
+    /// Executes the instruction, or keeps it for its execution time. Rejected where its mode is unknown or its factor outside 0 to 1.
     pub fn instruct(&mut self, instruction: Instruction, now: DateTime<Utc>) -> InstructionStatus {
         let Some(mode) = self.mode_of(&instruction.operation_mode_id) else {
             return InstructionStatus::Rejected;
@@ -210,8 +207,8 @@ impl Ombc {
         self.modes.iter().find(|(phases, _)| *phases == mode).map(|(_, range)| *range)
     }
 
-    /// The charging mode on `phases` where there is one, so that the phases don't switch
-    /// without the CEM; else the one nearest to `power`, on the most phases where both reach it.
+    /// The charging mode on `phases` where there is one, so that the phases don't switch without the CEM; else the one nearest to `power`,
+    /// on the most phases where both reach it.
     fn nearest(&self, power: f64, phases: Option<u8>) -> Option<u8> {
         let distance = |(_, (start, end)): &&(u8, (f64, f64))| (power.max(*start).min(*end) - power).abs();
         let on_phases = self.modes.iter().find(|(p, _)| Some(*p) == phases);

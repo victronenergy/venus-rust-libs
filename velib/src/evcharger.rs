@@ -7,8 +7,8 @@ pub mod controls;
 
 pub const PREFIX: &str = "com.victronenergy.evcharger.";
 
-/// GX Auto mode, with which a service on the GX sets the charging current, as
-/// dbus-mqtt-integrations provides it for the Victron EV Charging Station.
+/// GX Auto mode, with which a service on the GX sets the charging current, as dbus-mqtt-integrations provides it for the Victron EV
+/// Charging Station.
 pub mod gx_auto {
     pub const SUPPORTED: &str = "/GxAutoMode/Supported";
     pub const READY: &str = "/GxAutoMode/Ready";
@@ -39,8 +39,8 @@ pub fn unit(decimals: usize, symbol: &'static str) -> impl Fn(&Value) -> String 
     move |v: &Value| format!("{:.decimals$} {symbol}", number(v).unwrap_or_default())
 }
 
-/// GetText of the items every evcharger service has, as dbus-mqtt-integrations shows the EV
-/// Charging Station. Makes the items, invalid, where they are new.
+/// GetText of the items every evcharger service has, as dbus-mqtt-integrations shows the EV Charging Station. Makes the items, invalid,
+/// where they are new.
 pub fn texts(b: &mut Batch) {
     for l in ["L1", "L2", "L3"] {
         b.text(&format!("/Ac/{l}/Power"), unit(0, "W"));

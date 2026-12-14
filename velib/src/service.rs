@@ -1,5 +1,4 @@
-//! Publishes a service on D-Bus: an item tree on a connection, then a well-known name.
-//! Items are never removed; set one invalid instead.
+//! Publishes a service on D-Bus: an item tree on a connection, then a well-known name. Items are never removed; set one invalid instead.
 
 use crate::{BUS_ITEM, ItemDict, number};
 use futures_lite::future::Boxed;
@@ -60,8 +59,7 @@ struct Item {
     text: Option<Text>,
 }
 
-/// Held from a change until its ItemsChanged is sent, so that the last signal of an item has
-/// its value also when several threads change it.
+/// Held from a change until its ItemsChanged is sent, so that the last signal of an item has its value also when several threads change it.
 type Shared = Arc<async_lock::Mutex<HashMap<String, Item>>>;
 
 #[derive(Clone)]
@@ -72,8 +70,7 @@ pub struct Service {
 }
 
 impl Service {
-    /// Serves the root `/` on `conn`, which can serve only one service. Fill the items, then
-    /// [`register`](Self::register) the name.
+    /// Serves the root `/` on `conn`, which can serve only one service. Fill the items, then [`register`](Self::register) the name.
     pub async fn new(conn: &Connection, name: &str) -> zbus::Result<Self> {
         let items = Shared::default();
         let root = Root(Tree::new("/", &items));
@@ -108,8 +105,8 @@ impl Service {
         self.update(|batch| batch.set(path, value)).await
     }
 
-    /// Sets a writable item. `on_set` decides whether a write from D-Bus is taken. On an
-    /// existing item this replaces the value and any earlier `on_set`; its text stays.
+    /// Sets a writable item. `on_set` decides whether a write from D-Bus is taken. On an existing item this replaces the value and any
+    /// earlier `on_set`; its text stays.
     pub async fn add_writable<F, Fut>(&self, path: &str, value: impl IntoValue, on_set: F) -> zbus::Result<()>
     where
         F: Fn(Option<OwnedValue>) -> Fut + Send + Sync + 'static,
@@ -127,8 +124,7 @@ impl Service {
         &self.conn
     }
 
-    /// Makes the changes in `f`, and sends them in one ItemsChanged. `f` must not call the
-    /// service.
+    /// Makes the changes in `f`, and sends them in one ItemsChanged. `f` must not call the service.
     pub async fn update(&self, f: impl FnOnce(&mut Batch)) -> zbus::Result<()> {
         update(&self.conn, &self.items, f).await
     }
@@ -152,8 +148,8 @@ impl Batch<'_> {
         }
     }
 
-    /// Sets the text of a valid value, such as "7.0 kW"; an invalid item's stays empty. Makes
-    /// the item, invalid and read-only, where it is new. `f` must not call the service.
+    /// Sets the text of a valid value, such as "7.0 kW"; an invalid item's stays empty. Makes the item, invalid and read-only, where it is
+    /// new. `f` must not call the service.
     pub fn text(&mut self, path: &str, f: impl Fn(&Value) -> String + Send + Sync + 'static) {
         self.item(path).text = Some(Arc::new(f));
         self.changed.insert(path.to_string());
@@ -195,8 +191,7 @@ async fn update(conn: &Connection, items: &Shared, f: impl FnOnce(&mut Batch)) -
     if changes.is_empty() {
         return Ok(());
     }
-    // zbus refuses NoReplyExpected on a signal, but without it some services reply to it
-    // (aiovelib 0f44690).
+    // zbus refuses NoReplyExpected on a signal, but without it some services reply to it (aiovelib 0f44690).
     let template = Message::signal("/", BUS_ITEM, "ItemsChanged")?.build(&())?;
     let mut header = template.header();
     header.primary_mut().set_flags(Flags::NoReplyExpected.into());
@@ -225,8 +220,7 @@ fn wire(item: &Item) -> OwnedValue {
     item.value.clone().unwrap_or_else(invalid)
 }
 
-/// The item's text; empty for invalid. Without a text function the bare value: 7000 where
-/// velib_python would give "7000.0".
+/// The item's text; empty for invalid. Without a text function the bare value: 7000 where velib_python would give "7000.0".
 fn text(item: &Item) -> String {
     match (item.value.as_deref(), &item.text) {
         (None, _) => String::new(),

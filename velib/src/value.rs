@@ -22,8 +22,8 @@ pub fn number(v: &Value) -> Option<f64> {
     })
 }
 
-/// The values out of an item dictionary, by path with a leading slash: Node-RED's virtual devices
-/// leave it out in some of their ItemsChanged.
+/// The values out of an item dictionary, by path with a leading slash: Node-RED's virtual devices leave it out in some of their
+/// ItemsChanged.
 pub fn values(dict: ItemDict) -> Items {
     dict.into_iter()
         .filter_map(|(path, mut item)| {

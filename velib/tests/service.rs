@@ -1,5 +1,4 @@
-//! velib's service, through the blocking front end, on a private bus: read with busctl and
-//! followed with aiovelib's Monitor.
+//! velib's service, through the blocking front end, on a private bus: read with busctl and followed with aiovelib's Monitor.
 mod common;
 
 use common::Bus;

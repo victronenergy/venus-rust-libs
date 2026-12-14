@@ -1,5 +1,4 @@
-//! What the user sets on an evcharger service, and the limit it makes: a current in A, or on a
-//! DC EVSE a power in W.
+//! What the user sets on an evcharger service, and the limit it makes: a current in A, or on a DC EVSE a power in W.
 
 /// /Mode
 pub const MANUAL: i32 = 0;
@@ -30,8 +29,7 @@ impl Default for Controls {
 }
 
 impl Controls {
-    /// The names of the controls on D-Bus and in the settings, in the order of `values`: in A,
-    /// or on a DC EVSE in W.
+    /// The names of the controls on D-Bus and in the settings, in the order of `values`: in A, or on a DC EVSE in W.
     pub fn names(dc: bool) -> [&'static str; 5] {
         if dc {
             ["Mode", "SetPower", "MaxPower", "StartStop", "AutoStart"]
@@ -61,14 +59,12 @@ impl Controls {
         self.start_stop |= self.auto_start;
     }
 
-    /// The car left: without AutoStart, /StartStop becomes 0, so that the next car waits for a
-    /// start.
+    /// The car left: without AutoStart, /StartStop becomes 0, so that the next car waits for a start.
     pub fn car_left(&mut self) {
         self.start_stop &= self.auto_start;
     }
 
-    /// Keeps the setpoint and maximum in the hardware's range, and the setpoint at most the
-    /// maximum.
+    /// Keeps the setpoint and maximum in the hardware's range, and the setpoint at most the maximum.
     pub fn clamp(&mut self, hw_min: f64, hw_max: f64) {
         let (min, hw_max) = (hw_min.ceil() as i32, hw_max as i32);
         if self.max > 0 {

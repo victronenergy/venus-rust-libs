@@ -1,5 +1,4 @@
-//! velib's client, through the blocking front end, against a dummy evcharger made with
-//! aiovelib on a private bus.
+//! velib's client, through the blocking front end, against a dummy evcharger made with aiovelib on a private bus.
 mod common;
 
 use common::{Bus, eventually};

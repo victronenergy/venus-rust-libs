@@ -1,16 +1,13 @@
-//! An S2 resource manager (RM) for an EVSE, without I/O: S2 messages go in, and the messages
-//! to send and the power limit for the EVSE come out. A transport, such as WebSocket or Venus
-//! OS D-Bus, carries the messages; the caller applies the limit on the EVSE.
+//! An S2 resource manager (RM) for an EVSE, without I/O: S2 messages go in, and the messages to send and the power limit for the EVSE come
+//! out. A transport, such as WebSocket or Venus OS D-Bus, carries the messages; the caller applies the limit on the EVSE.
 //!
-//! It offers Operation Mode Based Control (OMBC): a standby mode, and charging modes whose power
-//! the CEM picks in a range; Power Envelope Based Control (PEBC): an upper limit on its power
-//! over time; and Fill Rate Based Control (FRBC), while the car tells its goal: the same modes,
-//! with the car's battery as a storage.
+//! It offers Operation Mode Based Control (OMBC): a standby mode, and charging modes whose power the CEM picks in a range; Power Envelope
+//! Based Control (PEBC): an upper limit on its power over time; and Fill Rate Based Control (FRBC), while the car tells its goal: the same
+//! modes, with the car's battery as a storage.
 //!
-//! The types are those of the official `s2energy` crate. See <https://docs.s2standard.org>. The
-//! RM does the handshake and the reception statuses itself, as the D-Bus transport passes all
-//! messages through; on s2energy's `S2Connection`, which does them too, it would need an entry
-//! after the handshake.
+//! The types are those of the official `s2energy` crate. See <https://docs.s2standard.org>. The RM does the handshake and the reception
+//! statuses itself, as the D-Bus transport passes all messages through; on s2energy's `S2Connection`, which does them too, it would need an
+//! entry after the handshake.
 pub use s2energy;
 
 mod frbc;
@@ -56,8 +53,8 @@ fn quantity(phases: u8) -> CommodityQuantity {
     }
 }
 
-/// The car's battery for FRBC: the energy charged in the session in kWh and, where the car
-/// tells, its state of charge in %, capacity in kWh and goal.
+/// The car's battery for FRBC: the energy charged in the session in kWh and, where the car tells, its state of charge in %, capacity in kWh
+/// and goal.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Storage {
     pub charged: f64,
@@ -90,8 +87,7 @@ pub struct ResourceManager {
     offer: Option<Offer>,
     /// The last power measured, in W
     power: f64,
-    /// The phases that carry it, of L1 to L3 those at IDLE or more; None where the meter has
-    /// no phases, or none carries power
+    /// The phases that carry it, of L1 to L3 those at IDLE or more; None where the meter has no phases, or none carries power
     measured_phases: Option<u8>,
     /// OMBC's, and the mode machine of FRBC's actuator
     ombc: ombc::Ombc,
@@ -99,8 +95,8 @@ pub struct ResourceManager {
     frbc: frbc::Frbc,
     /// The CEM's, from connect to disconnect
     session: Option<Session>,
-    /// The connection was lost while the CEM steered: the EVSE stays in standby until a CEM
-    /// steers again or OMBC is withdrawn, rather than charging at full power.
+    /// The connection was lost while the CEM steered: the EVSE stays in standby until a CEM steers again or OMBC is withdrawn, rather than
+    /// charging at full power.
     orphaned: bool,
 }
 
@@ -167,8 +163,7 @@ impl ResourceManager {
         self.session = None;
     }
 
-    /// The power limit in W while the CEM steers the EVSE, or 0 while held; None where no CEM
-    /// steers, or outside a power envelope.
+    /// The power limit in W while the CEM steers the EVSE, or 0 while held; None where no CEM steers, or outside a power envelope.
     pub fn limit(&self, now: DateTime<Utc>) -> Option<f64> {
         match self.control() {
             _ if self.modes_active() => Some(self.ombc.power()),
@@ -177,8 +172,7 @@ impl ResourceManager {
         }
     }
 
-    /// The phases of the charging mode the CEM steers in, where it can choose them, as on an AC
-    /// EVSE that switches phases; None otherwise.
+    /// The phases of the charging mode the CEM steers in, where it can choose them, as on an AC EVSE that switches phases; None otherwise.
     pub fn phases(&self) -> Option<u8> {
         self.ombc.phases().filter(|_| self.modes_active())
     }
@@ -231,8 +225,7 @@ impl ResourceManager {
         out
     }
 
-    /// The EVSE's power in W, positive for charging, by commodity quantity; sent to the CEM
-    /// once it selected a control type.
+    /// The EVSE's power in W, positive for charging, by commodity quantity; sent to the CEM once it selected a control type.
     pub fn measured(&mut self, values: Vec<PowerValue>, now: DateTime<Utc>) -> Vec<Message> {
         self.power = values.iter().map(|v| v.value).sum();
         let per_phase = |v: &&PowerValue| v.commodity_quantity != CommodityQuantity::ElectricPower3PhaseSymmetric && v.value >= IDLE;
@@ -269,8 +262,8 @@ impl ResourceManager {
         out
     }
 
-    /// Tells the RM about the car's battery; the CEM learns when FRBC comes or goes with the
-    /// car's goal, and of a change while it steers with FRBC.
+    /// Tells the RM about the car's battery; the CEM learns when FRBC comes or goes with the car's goal, and of a change while it steers
+    /// with FRBC.
     pub fn set_storage(&mut self, storage: Storage, now: DateTime<Utc>) -> Vec<Message> {
         let types = self.control_types();
         let changed = self.frbc.store(storage, now);
@@ -289,8 +282,7 @@ impl ResourceManager {
         out
     }
 
-    /// The details again where the control types on offer changed from `types`; the control
-    /// ends where its type is no longer on offer.
+    /// The details again where the control types on offer changed from `types`; the control ends where its type is no longer on offer.
     fn retype(&mut self, types: Vec<ControlType>) -> Option<Message> {
         let offered = self.control_types();
         if offered == types {
@@ -420,8 +412,7 @@ impl ResourceManager {
             .collect()
     }
 
-    /// NOT_CONTROLABLE, and OMBC, PEBC and FRBC where they are on offer; FRBC only while the car
-    /// tells its goal.
+    /// NOT_CONTROLABLE, and OMBC, PEBC and FRBC where they are on offer; FRBC only while the car tells its goal.
     fn control_types(&self) -> Vec<ControlType> {
         let steered = [
             ControlType::OperationModeBasedControl,
@@ -460,8 +451,8 @@ impl ResourceManager {
         })
     }
 
-    /// What the CEM steers in: OMBC's system description and status, PEBC's constraints, or
-    /// FRBC's system description, statuses and the car's goal.
+    /// What the CEM steers in: OMBC's system description and status, PEBC's constraints, or FRBC's system description, statuses and the
+    /// car's goal.
     fn description(&mut self, now: DateTime<Utc>) -> Vec<Message> {
         match self.control() {
             Some(ControlType::OperationModeBasedControl) => vec![
@@ -485,8 +476,8 @@ impl ResourceManager {
     }
 }
 
-/// The EVSE's power for [`ResourceManager::measured`]: per phase where the meter has it, else
-/// the total, as on a DC EVSE; none without either.
+/// The EVSE's power for [`ResourceManager::measured`]: per phase where the meter has it, else the total, as on a DC EVSE; none without
+/// either.
 pub fn power_values(total: Option<f64>, phases: [Option<f64>; 3]) -> Vec<PowerValue> {
     use CommodityQuantity::*;
     let value = |(commodity_quantity, value): (CommodityQuantity, Option<f64>)| {

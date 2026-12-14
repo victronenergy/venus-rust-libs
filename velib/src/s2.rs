@@ -1,7 +1,6 @@
-//! The S2 transport of Venus OS for a resource manager (RM): the interface com.victronenergy.S2
-//! on an item's path, through which one CEM at a time connects, sends and receives messages
-//! and keeps the connection alive. The messages are S2's JSON, passed through as they are.
-//! See <https://github.com/victronenergy/venus/wiki/Venus-OS-D%E2%80%90Bus-S2-Interface>.
+//! The S2 transport of Venus OS for a resource manager (RM): the interface com.victronenergy.S2 on an item's path, through which one CEM at
+//! a time connects, sends and receives messages and keeps the connection alive. The messages are S2's JSON, passed through as they are. See
+//! <https://github.com/victronenergy/venus/wiki/Venus-OS-D%E2%80%90Bus-S2-Interface>.
 
 use crate::Service;
 use std::sync::{Arc, Mutex};
@@ -53,14 +52,12 @@ struct Session {
     path: String,
 }
 
-/// The RM end of the transport. Its item shows "Ready", or "CEM: <client id>" while one is
-/// connected.
+/// The RM end of the transport. Its item shows "Ready", or "CEM: <client id>" while one is connected.
 pub struct Rm(Session);
 
 impl Rm {
-    /// Serves the interface on `path` of `service`, which becomes an item of it. `on_event`
-    /// runs on the connection's executor, for Connected and Disconnected with the session
-    /// locked, and must not call D-Bus; hand the event on instead.
+    /// Serves the interface on `path` of `service`, which becomes an item of it. `on_event` runs on the connection's executor, for
+    /// Connected and Disconnected with the session locked, and must not call D-Bus; hand the event on instead.
     pub async fn new(service: &Service, path: &str, on_event: impl Fn(Event) + Send + Sync + 'static) -> zbus::Result<Self> {
         let session = Session {
             state: Default::default(),
@@ -111,8 +108,7 @@ impl Session {
         }
     }
 
-    /// Ends the session where `ours` holds for it, and tells on_event before another session
-    /// can start; whether it did.
+    /// Ends the session where `ours` holds for it, and tells on_event before another session can start; whether it did.
     fn end(&self, ours: impl FnOnce(&Cem) -> bool, reason: Reason) -> bool {
         let mut state = self.state.lock().unwrap();
         let ended = state.cem.take_if(|c| ours(c)).is_some();
@@ -139,8 +135,7 @@ impl Session {
         Ok(ours)
     }
 
-    /// Ends the session once the CEM misses its keep-alive, checked each interval with a fifth
-    /// of it as leeway, as aiovelib does.
+    /// Ends the session once the CEM misses its keep-alive, checked each interval with a fifth of it as leeway, as aiovelib does.
     async fn watch(self, session: u64, client_id: String, interval: Duration) {
         let deadline = interval + Duration::from_secs(interval.as_secs().div_ceil(5));
         loop {

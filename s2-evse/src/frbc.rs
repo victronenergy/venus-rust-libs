@@ -1,7 +1,6 @@
-//! Fill Rate Based Control: the car's battery as a storage, in kWh, and one actuator with the
-//! operation modes and timers of OMBC, whose mode machine executes the instructions. The fill
-//! level is the battery's energy where the car tells its state of charge and capacity, else the
-//! energy charged in the session.
+//! Fill Rate Based Control: the car's battery as a storage, in kWh, and one actuator with the operation modes and timers of OMBC, whose
+//! mode machine executes the instructions. The fill level is the battery's energy where the car tells its state of charge and capacity,
+//! else the energy charged in the session.
 
 use crate::{Goal, Storage};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -20,13 +19,13 @@ const STEP: f64 = 0.1;
 const GOAL_STEP: f64 = 1.0;
 /// How long the target holds after the departure
 const AFTER_DEPARTURE: TimeDelta = TimeDelta::minutes(15);
-/// The fill level the target stays below the top of the range, in kWh: S2's ranges are
-/// half-open, so a CEM finds no fill level in a target that starts at the top.
+/// The fill level the target stays below the top of the range, in kWh: S2's ranges are half-open, so a CEM finds no fill level in a target
+/// that starts at the top.
 const MARGIN: f64 = 1.0;
 /// The step of a CEM that plans in steps
 const PLAN_STEP: TimeDelta = TimeDelta::minutes(15);
-/// A departure this soon after it came is none: ISO 15118-20's DepartureTime 0, "no departure
-/// time", may reach the RM as seconds from now, so as now.
+/// A departure this soon after it came is none: ISO 15118-20's DepartureTime 0, "no departure time", may reach the RM as seconds from now,
+/// so as now.
 const SOON: TimeDelta = TimeDelta::seconds(10);
 /// A departure further off than this is none either.
 const FAR: TimeDelta = TimeDelta::days(7);
@@ -56,12 +55,10 @@ impl Frbc {
         }
     }
 
-    /// Takes the storage's state; whether the CEM needs a new system description, as its range
-    /// or goal changed. The goal is the fill level when the car tells it plus the energy it
-    /// needs, as the car may tell it once, such as in ISO 15118-2's charge parameter discovery;
-    /// again where the fill level changes from the energy charged to the battery's or back.
-    /// It changes by GOAL_STEP at least, so that the car's estimates don't make a new one each
-    /// time, and ends at the departure.
+    /// Takes the storage's state; whether the CEM needs a new system description, as its range or goal changed. The goal is the fill level
+    /// when the car tells it plus the energy it needs, as the car may tell it once, such as in ISO 15118-2's charge parameter discovery;
+    /// again where the fill level changes from the energy charged to the battery's or back. It changes by GOAL_STEP at least, so that the
+    /// car's estimates don't make a new one each time, and ends at the departure.
     pub fn store(&mut self, storage: Storage, now: DateTime<Utc>) -> bool {
         let range = self.range_end();
         let by_soc = |s: &Storage| s.soc.is_some() && s.capacity.is_some();
@@ -143,9 +140,8 @@ impl Frbc {
         }
     }
 
-    /// The car's goal: free until its departure, then at least what it needs, or what the most
-    /// power on offer, in W, reaches by then, less one plan step's energy, as a CEM that plans
-    /// in steps may lose the step that runs. A profile over the rest of the last one first,
+    /// The car's goal: free until its departure, then at least what it needs, or what the most power on offer, in W, reaches by then, less
+    /// one plan step's energy, as a CEM that plans in steps may lose the step that runs. A profile over the rest of the last one first,
     /// where that lasts longer, as the CEM keeps a target until it gets a new one for its time.
     pub fn targets(&mut self, now: DateTime<Utc>, max_power: f64) -> Vec<FillLevelTargetProfile> {
         let goal = self.goal.filter(|(_, departure)| *departure > now);
@@ -204,8 +200,8 @@ impl Frbc {
         })
     }
 
-    /// The battery's energy where the car tells its state of charge and capacity, just below
-    /// the capacity at 100 %, as the range is half-open; else the energy charged in the session
+    /// The battery's energy where the car tells its state of charge and capacity, just below the capacity at 100 %, as the range is
+    /// half-open; else the energy charged in the session
     fn fill_level(&self) -> f64 {
         let Storage { soc, capacity, .. } = self.storage;
         soc.zip(capacity).map_or(self.storage.charged, |(soc, capacity)| {
@@ -213,8 +209,7 @@ impl Frbc {
         })
     }
 
-    /// The battery's capacity where the fill level is its energy; else the capacity, or
-    /// CAPACITY as a last resort, but above the goal.
+    /// The battery's capacity where the fill level is its energy; else the capacity, or CAPACITY as a last resort, but above the goal.
     fn range_end(&self) -> f64 {
         let Storage { soc, capacity, .. } = self.storage;
         match (soc, capacity) {

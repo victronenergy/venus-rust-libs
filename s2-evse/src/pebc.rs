@@ -1,6 +1,5 @@
-//! Power Envelope Based Control: the CEM sets an upper limit on the EVSE's power over time: 0 W,
-//! which pauses charging, or from the least charging power to the most. The lower limit is 0 W,
-//! as the EVSE can't promise to draw power: that is up to the car.
+//! Power Envelope Based Control: the CEM sets an upper limit on the EVSE's power over time: 0 W, which pauses charging, or from the least
+//! charging power to the most. The lower limit is 0 W, as the EVSE can't promise to draw power: that is up to the car.
 
 use crate::{Offer, quantity};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -32,8 +31,8 @@ impl Pebc {
         }
     }
 
-    /// Takes the power on offer, on three phases where the EVSE switches phases, as the EVSE
-    /// then picks the phases itself; whether the constraints changed.
+    /// Takes the power on offer, on three phases where the EVSE switches phases, as the EVSE then picks the phases itself; whether the
+    /// constraints changed.
     pub fn offer(&mut self, offer: Offer) -> bool {
         let (phases, range) = *offer.modes().last().unwrap();
         let quantity = quantity(phases);
@@ -76,16 +75,14 @@ impl Pebc {
         }
     }
 
-    /// The upper limit in W of the envelope that runs, at most the most on offer; None outside
-    /// one.
+    /// The upper limit in W of the envelope that runs, at most the most on offer; None outside one.
     pub fn limit(&self, now: DateTime<Utc>) -> Option<f64> {
         let e = element(self.running.as_ref()?, now)?;
         Some(e.upper_limit.min(self.range.1))
     }
 
-    /// Runs the instruction's envelope from now, or keeps it for its execution time; the ids and
-    /// statuses to report. Rejected unless it holds one envelope, for the current constraints and
-    /// within them.
+    /// Runs the instruction's envelope from now, or keeps it for its execution time; the ids and statuses to report. Rejected unless it
+    /// holds one envelope, for the current constraints and within them.
     pub fn instruct(&mut self, mut instruction: Instruction, now: DateTime<Utc>) -> Vec<(Id, InstructionStatus)> {
         let (min, max) = self.range;
         let fits = |e: &PowerEnvelopeElement| e.lower_limit <= 0.0 && (e.upper_limit == 0.0 || (min..=max).contains(&e.upper_limit));
@@ -108,8 +105,8 @@ impl Pebc {
         replaced.into_iter().chain([(id, InstructionStatus::Started)]).collect()
     }
 
-    /// Starts the scheduled envelopes that are due, the last one winning, and ends the running
-    /// one where it is over; the ids and statuses to report.
+    /// Starts the scheduled envelopes that are due, the last one winning, and ends the running one where it is over; the ids and statuses
+    /// to report.
     pub fn due(&mut self, now: DateTime<Utc>) -> Vec<(Id, InstructionStatus)> {
         let (mut due, waiting): (Vec<_>, _) = std::mem::take(&mut self.scheduled)
             .into_iter()
