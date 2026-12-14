@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: armv7-unknown-linux-gnueabihf
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo check -p velib --no-default-features --features tokio,blocking-api
+      - run: cargo build --target armv7-unknown-linux-gnueabihf
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: victronenergy/aiovelib
+          path: ext/aiovelib
+      - uses: actions/checkout@v4
+        with:
+          repository: victronenergy/localsettings
+          path: ext/localsettings
+          submodules: true
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus python3-dbus python3-gi python3-lxml python3-psutil
+          pip install --break-system-packages dbus-fast
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -- --include-ignored
+        env:
+          PYTHONPATH: ${{ github.workspace }}/ext/aiovelib
+          LOCALSETTINGS: ${{ github.workspace }}/ext/localsettings
