@@ -16,7 +16,7 @@ mod value;
 
 pub use client::Client;
 pub use service::{Batch, IntoValue, Service};
-pub use value::{number, values, ItemDict, Items};
+pub use value::{ItemDict, Items, number, values};
 
 pub const BUS_ITEM: &str = "com.victronenergy.BusItem";
 
@@ -27,8 +27,5 @@ pub const METHOD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5
 /// The system bus, with calls that time out after [`METHOD_TIMEOUT`]. A connection serves one
 /// service.
 pub async fn system() -> zbus::Result<zbus::Connection> {
-    zbus::connection::Builder::system()?
-        .method_timeout(METHOD_TIMEOUT)
-        .build()
-        .await
+    zbus::connection::Builder::system()?.method_timeout(METHOD_TIMEOUT).build().await
 }

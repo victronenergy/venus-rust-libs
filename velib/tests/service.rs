@@ -4,11 +4,11 @@ mod common;
 
 use common::Bus;
 use std::sync::Arc;
-use velib::blocking::{services, Service};
+use velib::blocking::{Service, services};
+use zbus::MatchRule;
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::message::Flags;
 use zbus::zvariant::{OwnedValue, Value};
-use zbus::MatchRule;
 
 const CHARGER: &str = "com.victronenergy.evcharger.test";
 
@@ -28,28 +28,17 @@ fn charger(conn: &Connection) -> Service {
         b.text("/Ac/Power", kw);
         b.text("/Ac/Energy/Forward", |_| unreachable!("invalid: no text"));
         // Before add_writable, which keeps it
-        b.text("/SetCurrent", |v| {
-            format!("{} A", velib::number(v).unwrap())
-        });
+        b.text("/SetCurrent", |v| format!("{} A", velib::number(v).unwrap()));
     })
     .unwrap();
     s.add_writable("/CustomName", "Garage", |_| true).unwrap();
-    s.add_writable("/SetCurrent", 0, |v| {
-        current(v).is_some_and(|c| (6..=16).contains(&c))
-    })
-    .unwrap();
+    s.add_writable("/SetCurrent", 0, |v| current(v).is_some_and(|c| (6..=16).contains(&c)))
+        .unwrap();
     s
 }
 
 fn call(bus: &Bus, path: &str, method: &str, args: &[&str]) -> String {
-    let base = [
-        "--timeout=2",
-        "call",
-        CHARGER,
-        path,
-        velib::BUS_ITEM,
-        method,
-    ];
+    let base = ["--timeout=2", "call", CHARGER, path, velib::BUS_ITEM, method];
     bus.busctl(&[&base[..], args].concat())
 }
 
@@ -60,7 +49,8 @@ fn serves_items_trees_and_root() {
     let s = charger(&bus.connect());
     s.register().unwrap();
     let all = r#"6 "Ac/Energy/Forward" ai 0 "Ac/L1/Power" i 460 "Ac/Power" d 1380.5 "CustomName" s "Garage" "SetCurrent" i 0 "Status" i 1"#;
-    let all_text = r#"6 "Ac/Energy/Forward" "" "Ac/L1/Power" "460" "Ac/Power" "1.4 kW" "CustomName" "Garage" "SetCurrent" "0 A" "Status" "1""#;
+    let all_text =
+        r#"6 "Ac/Energy/Forward" "" "Ac/L1/Power" "460" "Ac/Power" "1.4 kW" "CustomName" "Garage" "SetCurrent" "0 A" "Status" "1""#;
     for (path, method, expected) in [
         ("/Ac/Power", "GetValue", "v d 1380.5".to_string()),
         ("/Ac/Power", "GetText", r#"s "1.4 kW""#.into()),
@@ -103,11 +93,7 @@ fn set_value_returns_what_vedbus_returns() {
         let set = call(&bus, path, "SetValue", &[&["v"], &value[..]].concat());
         assert_eq!(set, result, "SetValue {path} {value:?}");
         let get = call(&bus, path, "GetText", &[]);
-        assert_eq!(
-            get,
-            format!("s \"{text}\""),
-            "after SetValue {path} {value:?}"
-        );
+        assert_eq!(get, format!("s \"{text}\""), "after SetValue {path} {value:?}");
     }
 }
 
@@ -116,10 +102,7 @@ fn set_value_returns_what_vedbus_returns() {
 fn aiovelib_follows_the_service() {
     let bus = Bus::start();
     let s = charger(&bus.connect());
-    let monitor = bus.python(
-        "monitor.py",
-        &[velib::evcharger::PREFIX.trim_end_matches('.')],
-    );
+    let monitor = bus.python("monitor.py", &[velib::evcharger::PREFIX.trim_end_matches('.')]);
     s.register().unwrap();
     assert_eq!(
         monitor.line(),
@@ -132,31 +115,15 @@ fn aiovelib_follows_the_service() {
         b.set("/CustomName", "Garage");
     })
     .unwrap();
-    assert_eq!(
-        monitor.line(),
-        r#"{"/Ac/Power": 7000.0, "/Status": 2}"#,
-        "one batch"
-    );
+    assert_eq!(monitor.line(), r#"{"/Ac/Power": 7000.0, "/Status": 2}"#, "one batch");
     s.set("/Ac/Power", 7000.0).unwrap();
     s.set("/Status", None::<i32>).unwrap();
-    assert_eq!(
-        monitor.line(),
-        r#"{"/Status": null}"#,
-        "nothing for an unchanged value"
-    );
+    assert_eq!(monitor.line(), r#"{"/Status": null}"#, "nothing for an unchanged value");
     s.set("/Ac/Current", 30.0).unwrap();
-    assert_eq!(
-        monitor.line(),
-        r#"{"/Ac/Current": 30.0}"#,
-        "an item added later"
-    );
+    assert_eq!(monitor.line(), r#"{"/Ac/Current": 30.0}"#, "an item added later");
     assert_eq!(call(&bus, "/Ac/Current", "GetValue", &[]), "v d 30");
     call(&bus, "/SetCurrent", "SetValue", &["v", "i", "10"]);
-    assert_eq!(
-        monitor.line(),
-        r#"{"/SetCurrent": 10}"#,
-        "a write from D-Bus"
-    );
+    assert_eq!(monitor.line(), r#"{"/SetCurrent": 10}"#, "a write from D-Bus");
 }
 
 #[test]
@@ -169,10 +136,7 @@ fn items_changed_expects_no_reply() {
     let mut signals = MessageIterator::for_match_rule(rule, &listener, None).unwrap();
     s.set("/Status", 2).unwrap();
     let msg = signals.next().unwrap().unwrap();
-    assert!(msg
-        .primary_header()
-        .flags()
-        .contains(Flags::NoReplyExpected));
+    assert!(msg.primary_header().flags().contains(Flags::NoReplyExpected));
 }
 
 #[test]
@@ -203,10 +167,7 @@ fn a_handler_may_use_the_bus_and_the_service() {
     })
     .unwrap();
     s.register().unwrap();
-    assert_eq!(
-        call(&bus, "/StartStop", "SetValue", &["v", "i", "1"]),
-        "i 0"
-    );
+    assert_eq!(call(&bus, "/StartStop", "SetValue", &["v", "i", "1"]), "i 0");
     assert_eq!(current(s.get("/Status")), Some(1));
 }
 
@@ -222,10 +183,7 @@ fn an_async_handler_may_await() {
     };
     zbus::block_on(service.add_writable("/SetCurrent", 0, slow)).unwrap();
     zbus::block_on(service.register()).unwrap();
-    assert_eq!(
-        call(&bus, "/SetCurrent", "SetValue", &["v", "i", "8"]),
-        "i 0"
-    );
+    assert_eq!(call(&bus, "/SetCurrent", "SetValue", &["v", "i", "8"]), "i 0");
     assert_eq!(current(zbus::block_on(service.get("/SetCurrent"))), Some(8));
 }
 

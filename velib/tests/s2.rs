@@ -1,13 +1,13 @@
 //! velib's S2 transport on a private bus, with a CEM that calls it as Opportunity Loads does.
 mod common;
 
-use common::{eventually, eventually_for, Bus};
-use std::sync::mpsc::{channel, Receiver};
+use common::{Bus, eventually, eventually_for};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use velib::blocking::{S2Rm, Service};
 use velib::s2::{Event, Reason, S2};
-use zbus::blocking::{Connection, MessageIterator};
 use zbus::MatchRule;
+use zbus::blocking::{Connection, MessageIterator};
 
 const RM: &str = "com.victronenergy.evcharger.test";
 const PATH: &str = "/S2/0/Rm";
@@ -29,18 +29,11 @@ impl Cem {
         Cem { conn, signals }
     }
 
-    fn call<R>(
-        &self,
-        method: &str,
-        args: &(impl zbus::export::serde::Serialize + zbus::zvariant::DynamicType),
-    ) -> R
+    fn call<R>(&self, method: &str, args: &(impl zbus::export::serde::Serialize + zbus::zvariant::DynamicType)) -> R
     where
         R: for<'d> zbus::zvariant::DynamicDeserialize<'d>,
     {
-        let reply = self
-            .conn
-            .call_method(Some(RM), PATH, Some(S2), method, args)
-            .unwrap();
+        let reply = self.conn.call_method(Some(RM), PATH, Some(S2), method, args).unwrap();
         reply.body().deserialize().unwrap()
     }
 
@@ -83,10 +76,7 @@ fn passes_messages_both_ways() {
     cem.call::<()>("Message", &("ol", "{\"a\":1}"));
     assert_eq!(event(&events), Event::Message("{\"a\":1}".into()));
     rm.send("{\"b\":2}").unwrap();
-    assert_eq!(
-        cem.signal(),
-        ("Message".into(), "ol".into(), "{\"b\":2}".into())
-    );
+    assert_eq!(cem.signal(), ("Message".into(), "ol".into(), "{\"b\":2}".into()));
     assert!(cem.call::<bool>("KeepAlive", &("ol",)));
     cem.call::<()>("Disconnect", &("ol",));
     assert_eq!(event(&events), Event::Disconnected(Reason::Left));
@@ -104,10 +94,7 @@ fn takes_one_cem_at_a_time() {
     event(&events);
     assert!(!cem.call::<bool>("Connect", &("dess", 30)));
     cem.call::<()>("Message", &("dess", "{}"));
-    assert_eq!(
-        cem.signal(),
-        ("Disconnect".into(), "dess".into(), "Not connected".into())
-    );
+    assert_eq!(cem.signal(), ("Disconnect".into(), "dess".into(), "Not connected".into()));
     assert!(!cem.call::<bool>("KeepAlive", &("dess",)));
     assert_eq!(rm.client_id().as_deref(), Some("ol"));
     // The same CEM again: a new session
@@ -129,10 +116,7 @@ fn drops_a_cem_that_misses_its_keep_alive() {
     assert!(cem.call::<bool>("KeepAlive", &("ol",)), "in time");
     let missed = Event::Disconnected(Reason::KeepAliveMissed);
     assert_eq!(event(&events), missed);
-    assert_eq!(
-        cem.signal(),
-        ("Disconnect".into(), "ol".into(), "KeepAlive missed".into())
-    );
+    assert_eq!(cem.signal(), ("Disconnect".into(), "ol".into(), "KeepAlive missed".into()));
     assert!(eventually_for(3, || rm.client_id().is_none()));
 }
 

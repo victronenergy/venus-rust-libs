@@ -1,6 +1,6 @@
 //! The com.victronenergy.evcharger service.
 
-use crate::{number, Batch};
+use crate::{Batch, number};
 use zbus::zvariant::Value;
 
 pub mod controls;
@@ -52,9 +52,7 @@ pub fn texts(b: &mut Batch) {
     b.text("/Ac/Energy/Forward", unit(2, "kWh"));
     b.text("/Session/Energy", unit(2, "kWh"));
     b.text("/Session/Time", unit(0, "s"));
-    b.text("/ProductId", |v| {
-        format!("0x{:04x}", number(v).unwrap_or_default() as i32)
-    });
+    b.text("/ProductId", |v| format!("0x{:04x}", number(v).unwrap_or_default() as i32));
     b.text("/Connected", |v| {
         let connected = number(v).unwrap_or_default() > 0.0;
         if connected { "YES" } else { "NO" }.to_string()

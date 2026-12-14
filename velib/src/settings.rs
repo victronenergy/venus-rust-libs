@@ -3,8 +3,8 @@
 
 use crate::Client;
 use std::collections::HashMap;
-use zbus::zvariant::{OwnedValue, Value};
 use zbus::Connection;
+use zbus::zvariant::{OwnedValue, Value};
 
 pub const SERVICE: &str = "com.victronenergy.settings";
 
@@ -16,10 +16,7 @@ pub struct Setting {
 
 impl Setting {
     pub fn new(path: &str, default: impl Into<Value<'static>>) -> Self {
-        let props = HashMap::from([
-            ("path", Value::from(path.to_string())),
-            ("default", default.into()),
-        ]);
+        let props = HashMap::from([("path", Value::from(path.to_string())), ("default", default.into())]);
         Setting {
             path: path.to_string(),
             props,
@@ -52,13 +49,7 @@ impl Settings {
         let reply = self
             .0
             .conn()
-            .call_method(
-                Some(SERVICE),
-                "/",
-                Some("com.victronenergy.Settings"),
-                "AddSettings",
-                &(props,),
-            )
+            .call_method(Some(SERVICE), "/", Some("com.victronenergy.Settings"), "AddSettings", &(props,))
             .await?;
         let results: Vec<HashMap<String, OwnedValue>> = reply.body().deserialize()?;
         let mut values = Vec::new();
@@ -66,9 +57,7 @@ impl Settings {
             let error = result.get("error").and_then(|e| i32::try_from(e).ok());
             let (Some(0), Some(value)) = (error, result.remove("value")) else {
                 let path = &setting.path;
-                return Err(zbus::Error::Failure(format!(
-                    "AddSettings {path}: error {error:?}"
-                )));
+                return Err(zbus::Error::Failure(format!("AddSettings {path}: error {error:?}")));
             };
             self.0.remember(&setting.path, value.try_clone()?);
             values.push(value);
@@ -84,24 +73,15 @@ impl Settings {
     pub async fn set<'a>(&self, path: &str, value: impl Into<Value<'a>>) -> zbus::Result<()> {
         match self.0.set_raw(path, value).await? {
             0 => Ok(()),
-            e => Err(zbus::Error::Failure(format!(
-                "SetValue {path} returned {e}"
-            ))),
+            e => Err(zbus::Error::Failure(format!("SetValue {path} returned {e}"))),
         }
     }
 
     /// The device instance for `ident`: the one assigned before, or `preferred` if that is free
     /// in `class`, or the next free one.
-    pub async fn device_instance(
-        &self,
-        ident: &str,
-        class: &str,
-        preferred: i32,
-    ) -> zbus::Result<i32> {
+    pub async fn device_instance(&self, ident: &str, class: &str, preferred: i32) -> zbus::Result<i32> {
         let path = instance_path(ident);
-        let value = self
-            .add(&[Setting::new(&path, format!("{class}:{preferred}"))])
-            .await?;
+        let value = self.add(&[Setting::new(&path, format!("{class}:{preferred}"))]).await?;
         instance(value.first(), &path)
     }
 

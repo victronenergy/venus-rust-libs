@@ -1,7 +1,7 @@
 //! Follows a service on D-Bus and writes its items: GetItems once, then its ItemsChanged or
 //! PropertiesChanged signals. Also follows which services with a prefix are there.
 
-use crate::{number, values, Items, BUS_ITEM};
+use crate::{BUS_ITEM, Items, number, values};
 use futures_lite::StreamExt;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,7 @@ use std::time::Duration;
 use zbus::fdo::DBusProxy;
 use zbus::message::Type;
 use zbus::zvariant::{OwnedValue, Value};
-use zbus::{match_rule, Connection, MatchRule, Message, MessageStream, Task};
+use zbus::{Connection, MatchRule, Message, MessageStream, Task, match_rule};
 
 /// The names on the bus that start with `prefix`, sorted.
 pub async fn services(conn: &Connection, prefix: &str) -> zbus::Result<Vec<String>> {
@@ -24,10 +24,7 @@ pub async fn services(conn: &Connection, prefix: &str) -> zbus::Result<Vec<Strin
         .await?
         .body()
         .deserialize()?;
-    let mut names: Vec<String> = names
-        .into_iter()
-        .filter(|n| n.starts_with(prefix))
-        .collect();
+    let mut names: Vec<String> = names.into_iter().filter(|n| n.starts_with(prefix)).collect();
     names.sort();
     Ok(names)
 }
@@ -123,10 +120,7 @@ fn apply(owners: &mut HashMap<String, String>, name: String, old: &str, new: &st
     }
     if !new.is_empty() {
         owners.insert(name.clone(), new.into());
-        changes.push(Change::Added {
-            name,
-            owner: new.into(),
-        });
+        changes.push(Change::Added { name, owner: new.into() });
     }
     changes
 }
@@ -138,9 +132,7 @@ fn changed(msg: &Message) -> Option<Items> {
     let header = msg.header();
     let dict = match header.member()?.as_str() {
         "ItemsChanged" => msg.body().deserialize().ok()?,
-        "PropertiesChanged" => {
-            HashMap::from([(header.path()?.to_string(), msg.body().deserialize().ok()?)])
-        }
+        "PropertiesChanged" => HashMap::from([(header.path()?.to_string(), msg.body().deserialize().ok()?)]),
         _ => return None,
     };
     Some(values(dict))
@@ -203,10 +195,7 @@ impl Client {
         let mut changes = MessageStream::for_match_rule(changes, conn, None).await?;
         let mut owner = MessageStream::for_match_rule(owner, conn, None).await?;
         // After the match: a change during this call still comes on `owner`
-        let on_bus = DBusProxy::new(conn)
-            .await?
-            .name_has_owner(service.try_into()?)
-            .await?;
+        let on_bus = DBusProxy::new(conn).await?.name_has_owner(service.try_into()?).await?;
         let cache = Arc::new(Mutex::new(Cache {
             on_bus,
             ..Cache::default()
@@ -273,13 +262,7 @@ impl Client {
         }
         let reply = self
             .conn
-            .call_method(
-                Some(self.service.as_str()),
-                "/",
-                Some(BUS_ITEM),
-                "GetItems",
-                &(),
-            )
+            .call_method(Some(self.service.as_str()), "/", Some(BUS_ITEM), "GetItems", &())
             .await;
         let items = reply.and_then(|reply| reply.body().deserialize().map(values));
         let mut cache = self.cache.lock().unwrap();
@@ -297,8 +280,7 @@ impl Client {
 
     /// The item's value; None where it is absent. An invalid item is an empty array.
     pub async fn value(&self, path: &str) -> zbus::Result<Option<OwnedValue>> {
-        self.with_items(|items| items.get(path).and_then(|v| v.try_clone().ok()))
-            .await
+        self.with_items(|items| items.get(path).and_then(|v| v.try_clone().ok())).await
     }
 
     /// Takes a value the service reported otherwise, such as in a method reply, ahead of its
@@ -318,13 +300,7 @@ impl Client {
     pub async fn set_raw<'a>(&self, path: &str, value: impl Into<Value<'a>>) -> zbus::Result<i32> {
         let reply = self
             .conn
-            .call_method(
-                Some(self.service.as_str()),
-                path,
-                Some(BUS_ITEM),
-                "SetValue",
-                &(value.into(),),
-            )
+            .call_method(Some(self.service.as_str()), path, Some(BUS_ITEM), "SetValue", &(value.into(),))
             .await?;
         reply.body().deserialize()
     }
@@ -363,10 +339,7 @@ mod tests {
 
     fn items_changed(path: &str, v: i32) -> Message {
         let dict = HashMap::from([(path.to_string(), item(Value::I32(v)))]);
-        Message::signal("/", BUS_ITEM, "ItemsChanged")
-            .unwrap()
-            .build(&(dict,))
-            .unwrap()
+        Message::signal("/", BUS_ITEM, "ItemsChanged").unwrap().build(&(dict,)).unwrap()
     }
 
     fn properties_changed(path: &str, v: i32) -> Message {
@@ -394,11 +367,7 @@ mod tests {
         };
         assert_eq!(apply("", ":1.1"), [added(":1.1")], "from ListNames");
         assert_eq!(apply("", ":1.1"), [], "its signal, during ListNames");
-        assert_eq!(
-            apply(":1.1", ":1.2"),
-            [removed(":1.1"), added(":1.2")],
-            "replaced"
-        );
+        assert_eq!(apply(":1.1", ":1.2"), [removed(":1.1"), added(":1.2")], "replaced");
         assert_eq!(apply(":1.1", ""), [], "not the owner");
         assert_eq!(apply(":1.2", ""), [removed(":1.2")]);
         assert_eq!(apply(":1.2", ""), [], "gone already");
@@ -415,16 +384,8 @@ mod tests {
         ] {
             items.extend(changed(&msg).unwrap());
         }
-        assert_eq!(
-            get(&items, "/Status"),
-            Some(2.0),
-            "PropertiesChanged after ItemsChanged"
-        );
-        assert_eq!(
-            get(&items, "/Ac/Power"),
-            Some(1380.0),
-            "ItemsChanged after PropertiesChanged"
-        );
+        assert_eq!(get(&items, "/Status"), Some(2.0), "PropertiesChanged after ItemsChanged");
+        assert_eq!(get(&items, "/Ac/Power"), Some(1380.0), "ItemsChanged after PropertiesChanged");
     }
 
     #[test]
@@ -432,10 +393,7 @@ mod tests {
         let mut cache = Cache::default();
         let one = |path: &str, v: i32| changed(&items_changed(path, v)).unwrap();
         cache.change(one("/Status", 1));
-        assert!(
-            cache.items.is_none(),
-            "no items yet, nothing pending: forgotten"
-        );
+        assert!(cache.items.is_none(), "no items yet, nothing pending: forgotten");
         cache.pending = Some(Vec::new());
         cache.change(one("/Status", 2));
         cache.change(one("/Status", 3));
@@ -444,11 +402,7 @@ mod tests {
             ("/Ac/Power".to_string(), OwnedValue::from(100)),
         ]);
         let items = cache.fetched(reply).unwrap();
-        assert_eq!(
-            get(items, "/Status"),
-            Some(3.0),
-            "the last change wins over the reply"
-        );
+        assert_eq!(get(items, "/Status"), Some(3.0), "the last change wins over the reply");
         assert_eq!(get(items, "/Ac/Power"), Some(100.0));
         cache.change(one("/Status", 4));
         assert_eq!(get(cache.items.as_ref().unwrap(), "/Status"), Some(4.0));

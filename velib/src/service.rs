@@ -1,7 +1,7 @@
 //! Publishes a service on D-Bus: an item tree on a connection, then a well-known name.
 //! Items are never removed; set one invalid instead.
 
-use crate::{number, ItemDict, BUS_ITEM};
+use crate::{BUS_ITEM, ItemDict, number};
 use futures_lite::future::Boxed;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -9,7 +9,7 @@ use std::sync::Arc;
 use zbus::fdo::RequestNameFlags;
 use zbus::message::{Builder, Flags};
 use zbus::zvariant::{OwnedValue, Str, Value};
-use zbus::{interface, Connection, Message};
+use zbus::{Connection, Message, interface};
 
 /// A value for an item; None for invalid.
 pub trait IntoValue {
@@ -78,9 +78,7 @@ impl Service {
         let items = Shared::default();
         let root = Root(Tree::new("/", &items));
         if !conn.object_server().at("/", root).await? {
-            return Err(zbus::Error::Failure(
-                "the connection serves a service already".into(),
-            ));
+            return Err(zbus::Error::Failure("the connection serves a service already".into()));
         }
         Ok(Self {
             conn: conn.clone(),
@@ -92,10 +90,7 @@ impl Service {
     /// Requests the name; fails when another connection has it.
     pub async fn register(&self) -> zbus::Result<()> {
         let flags = RequestNameFlags::DoNotQueue.into();
-        self.conn
-            .request_name_with_flags(self.name.as_str(), flags)
-            .await
-            .map(drop)
+        self.conn.request_name_with_flags(self.name.as_str(), flags).await.map(drop)
     }
 
     pub async fn release(&self) -> zbus::Result<()> {
@@ -115,12 +110,7 @@ impl Service {
 
     /// Sets a writable item. `on_set` decides whether a write from D-Bus is taken. On an
     /// existing item this replaces the value and any earlier `on_set`; its text stays.
-    pub async fn add_writable<F, Fut>(
-        &self,
-        path: &str,
-        value: impl IntoValue,
-        on_set: F,
-    ) -> zbus::Result<()>
+    pub async fn add_writable<F, Fut>(&self, path: &str, value: impl IntoValue, on_set: F) -> zbus::Result<()>
     where
         F: Fn(Option<OwnedValue>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = bool> + Send + 'static,
@@ -173,11 +163,7 @@ impl Batch<'_> {
     fn item(&mut self, path: &str) -> &mut Item {
         if !self.items.contains_key(path) {
             let nested = |a: &str, b: &str| a.strip_prefix(b).is_some_and(|r| r.starts_with('/'));
-            if let Some(other) = self
-                .items
-                .keys()
-                .find(|o| nested(o, path) || nested(path, o))
-            {
+            if let Some(other) = self.items.keys().find(|o| nested(o, path) || nested(path, o)) {
                 panic!("{path} and {other} can't both be items");
             }
             self.added.push(path.to_string());
@@ -213,9 +199,7 @@ async fn update(conn: &Connection, items: &Shared, f: impl FnOnce(&mut Batch)) -
     // (aiovelib 0f44690).
     let template = Message::signal("/", BUS_ITEM, "ItemsChanged")?.build(&())?;
     let mut header = template.header();
-    header
-        .primary_mut()
-        .set_flags(Flags::NoReplyExpected.into());
+    header.primary_mut().set_flags(Flags::NoReplyExpected.into());
     conn.send(&Builder::from(header).build(&(changes,))?).await
 }
 
@@ -275,11 +259,7 @@ impl Leaf {
     }
 
     /// 0: taken, 1: not writable, 2: refused, as in velib_python.
-    async fn set_value(
-        &self,
-        #[zbus(connection)] conn: &Connection,
-        value: OwnedValue,
-    ) -> zbus::fdo::Result<i32> {
+    async fn set_value(&self, #[zbus(connection)] conn: &Connection, value: OwnedValue) -> zbus::fdo::Result<i32> {
         let value = match &*value {
             Value::Array(a) if a.is_empty() => None,
             _ => Some(value),
@@ -352,10 +332,7 @@ impl Root {
 
     async fn get_items(&self) -> ItemDict {
         let items = self.0.items.lock().await;
-        items
-            .iter()
-            .map(|(path, item)| (path.clone(), value_and_text(item)))
-            .collect()
+        items.iter().map(|(path, item)| (path.clone(), value_and_text(item))).collect()
     }
 }
 

@@ -132,11 +132,7 @@ mod tests {
         assert_eq!(manual.limit(Some(32.0)), Some(10.0));
         let low = Controls { max: 8, ..manual };
         assert_eq!(low.limit(Some(32.0)), Some(8.0));
-        assert_eq!(
-            manual.limit(None),
-            Some(10.0),
-            "before the hardware is known"
-        );
+        assert_eq!(manual.limit(None), Some(10.0), "before the hardware is known");
     }
 
     #[test]
@@ -183,27 +179,14 @@ mod tests {
         c.setpoint = 2;
         c.clamp(6.0, 32.0);
         assert_eq!(c.setpoint, 6, "at least the hardware's minimum");
-        let mut hw = Controls {
-            setpoint: 40,
-            ..AUTO_ON
-        };
+        let mut hw = Controls { setpoint: 40, ..AUTO_ON };
         hw.clamp(6.0, 32.0);
-        assert_eq!(
-            (hw.setpoint, hw.max),
-            (32, 0),
-            "MaxCurrent 0 is the hardware's"
-        );
+        assert_eq!((hw.setpoint, hw.max), (32, 0), "MaxCurrent 0 is the hardware's");
     }
 
     #[test]
     fn max_current_is_at_most_the_hardware() {
-        let max = |user, hw| {
-            Controls {
-                max: user,
-                ..AUTO_ON
-            }
-            .max(hw)
-        };
+        let max = |user, hw| Controls { max: user, ..AUTO_ON }.max(hw);
         assert_eq!(max(0, Some(32.0)), Some(32.0));
         assert_eq!(max(16, Some(32.0)), Some(16.0));
         assert_eq!(max(40, Some(32.0)), Some(32.0));

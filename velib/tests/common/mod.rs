@@ -5,7 +5,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use zbus::blocking::Connection;
 
@@ -17,19 +17,12 @@ pub struct Bus {
 impl Bus {
     pub fn start() -> Self {
         let mut daemon = Command::new("dbus-daemon")
-            .args([
-                "--session",
-                "--nofork",
-                "--print-address",
-                "--address=unix:tmpdir=/tmp",
-            ])
+            .args(["--session", "--nofork", "--print-address", "--address=unix:tmpdir=/tmp"])
             .stdout(Stdio::piped())
             .spawn()
             .expect("dbus-daemon");
         let mut address = String::new();
-        BufReader::new(daemon.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
+        BufReader::new(daemon.stdout.take().unwrap()).read_line(&mut address).unwrap();
         Bus {
             daemon,
             address: address.trim().to_string(),
@@ -57,18 +50,9 @@ impl Bus {
             .expect("python3");
         let (tx, lines) = channel();
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        std::thread::spawn(move || {
-            stdout
-                .lines()
-                .map_while(Result::ok)
-                .try_for_each(|l| tx.send(l))
-        });
+        std::thread::spawn(move || stdout.lines().map_while(Result::ok).try_for_each(|l| tx.send(l)));
         let stdin = child.stdin.take().unwrap();
-        let started = Script {
-            child,
-            stdin,
-            lines,
-        };
+        let started = Script { child, stdin, lines };
         assert_eq!(started.line(), "ready", "{script} didn't start");
         started
     }
@@ -80,11 +64,7 @@ impl Bus {
             .args(args)
             .output()
             .expect("busctl");
-        let out = if out.status.success() {
-            out.stdout
-        } else {
-            out.stderr
-        };
+        let out = if out.status.success() { out.stdout } else { out.stderr };
         String::from_utf8(out).unwrap().trim().to_string()
     }
 }
@@ -93,16 +73,10 @@ impl Bus {
     /// Runs localsettings (`$LOCALSETTINGS`, the folder of localsettings) on the bus, with its
     /// settings in a new folder, once it is on the bus.
     pub fn localsettings(&self) -> Script {
-        let script = std::env::var("LOCALSETTINGS")
-            .expect("LOCALSETTINGS: the localsettings folder")
-            + "/localsettings.py";
+        let script = std::env::var("LOCALSETTINGS").expect("LOCALSETTINGS: the localsettings folder") + "/localsettings.py";
         static N: AtomicUsize = AtomicUsize::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = format!(
-            "{}/settings-{}-{n}",
-            env!("CARGO_TARGET_TMPDIR"),
-            std::process::id()
-        );
+        let dir = format!("{}/settings-{}-{n}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut child = Command::new("python3")
@@ -115,10 +89,7 @@ impl Bus {
             .expect("python3");
         let conn = self.connect();
         let up = || velib::blocking::services(&conn, "com.victronenergy.settings").unwrap();
-        assert!(
-            eventually_for(10, || !up().is_empty()),
-            "localsettings didn't start"
-        );
+        assert!(eventually_for(10, || !up().is_empty()), "localsettings didn't start");
         let stdin = child.stdin.take().unwrap();
         Script {
             child,
@@ -149,18 +120,12 @@ impl Script {
     /// Stops the script, as a service stuck in its main loop: it no longer answers calls.
     pub fn freeze(&self) {
         let pid = self.child.id().to_string();
-        assert!(Command::new("kill")
-            .args(["-STOP", &pid])
-            .status()
-            .unwrap()
-            .success());
+        assert!(Command::new("kill").args(["-STOP", &pid]).status().unwrap().success());
     }
 
     /// The next line the script prints, within 5 s.
     pub fn line(&self) -> String {
-        self.lines
-            .recv_timeout(Duration::from_secs(5))
-            .expect("a line")
+        self.lines.recv_timeout(Duration::from_secs(5)).expect("a line")
     }
 }
 

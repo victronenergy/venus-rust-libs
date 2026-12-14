@@ -149,11 +149,7 @@ impl Settings {
 pub struct S2Rm(crate::s2::Rm);
 
 impl S2Rm {
-    pub fn new(
-        service: &Service,
-        path: &str,
-        on_event: impl Fn(crate::s2::Event) + Send + Sync + 'static,
-    ) -> zbus::Result<Self> {
+    pub fn new(service: &Service, path: &str, on_event: impl Fn(crate::s2::Event) + Send + Sync + 'static) -> zbus::Result<Self> {
         block_on(crate::s2::Rm::new(&service.0, path, on_event)).map(S2Rm)
     }
 

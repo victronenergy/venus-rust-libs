@@ -61,11 +61,7 @@ impl Rm {
     /// Serves the interface on `path` of `service`, which becomes an item of it. `on_event`
     /// runs on the connection's executor, for Connected and Disconnected with the session
     /// locked, and must not call D-Bus; hand the event on instead.
-    pub async fn new(
-        service: &Service,
-        path: &str,
-        on_event: impl Fn(Event) + Send + Sync + 'static,
-    ) -> zbus::Result<Self> {
+    pub async fn new(service: &Service, path: &str, on_event: impl Fn(Event) + Send + Sync + 'static) -> zbus::Result<Self> {
         let session = Session {
             state: Default::default(),
             on_event: Arc::new(on_event),
@@ -171,11 +167,7 @@ impl Interface {
     }
 
     /// A CEM that connects again starts a new session; another CEM is refused.
-    async fn connect(
-        &self,
-        client_id: String,
-        keep_alive_interval: i32,
-    ) -> zbus::fdo::Result<bool> {
+    async fn connect(&self, client_id: String, keep_alive_interval: i32) -> zbus::fdo::Result<bool> {
         let s = &self.0;
         let session = {
             let mut state = s.state.lock().unwrap();
@@ -197,11 +189,7 @@ impl Interface {
         s.show().await;
         let interval = Duration::from_secs(keep_alive_interval.max(1) as u64);
         let watch = s.clone().watch(session, client_id, interval);
-        s.service
-            .conn()
-            .executor()
-            .spawn(watch, "velib S2 keep-alive")
-            .detach();
+        s.service.conn().executor().spawn(watch, "velib S2 keep-alive").detach();
         Ok(true)
     }
 
@@ -226,16 +214,8 @@ impl Interface {
     }
 
     #[zbus(signal, name = "Message")]
-    async fn send_message(
-        emitter: &SignalEmitter<'_>,
-        client_id: &str,
-        message: &str,
-    ) -> zbus::Result<()>;
+    async fn send_message(emitter: &SignalEmitter<'_>, client_id: &str, message: &str) -> zbus::Result<()>;
 
     #[zbus(signal, name = "Disconnect")]
-    async fn send_disconnect(
-        emitter: &SignalEmitter<'_>,
-        client_id: &str,
-        reason: &str,
-    ) -> zbus::Result<()>;
+    async fn send_disconnect(emitter: &SignalEmitter<'_>, client_id: &str, reason: &str) -> zbus::Result<()>;
 }

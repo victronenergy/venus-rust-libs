@@ -3,7 +3,7 @@
 //! range, in which the instruction's factor picks the power. The transitions and timers are those
 //! of the EV Charging Station in dbus-mqtt-integrations, but every mode leads to every other.
 
-use crate::{quantity, Offer, IDLE};
+use crate::{IDLE, Offer, quantity};
 use chrono::{DateTime, TimeDelta, Utc};
 use s2energy::common::{Duration, Id, InstructionStatus, PowerRange, Timer, Transition};
 use s2energy::ombc::{Instruction, OperationMode, Status, SystemDescription};
@@ -23,13 +23,7 @@ const TO_ONE: &str = "Phase switch hysteresis 3->1";
 /// The least time on one phase before three
 const TO_THREE: &str = "Phase switch hysteresis 1->3";
 /// In s
-const TIMERS: [(&str, u64); 5] = [
-    (ON, 30),
-    (OFF, 300),
-    (STEP, 15),
-    (TO_ONE, 15),
-    (TO_THREE, 25),
-];
+const TIMERS: [(&str, u64); 5] = [(ON, 30), (OFF, 300), (STEP, 15), (TO_ONE, 15), (TO_THREE, 25)];
 
 pub(crate) struct Ombc {
     /// By label, so that a mode or timer keeps its id in a new system description
@@ -80,12 +74,8 @@ impl Ombc {
     pub fn activate(&mut self, power: f64, phases: Option<u8>) {
         self.clear();
         self.timers.clear();
-        let least = (self.modes.iter())
-            .map(|(_, (start, _))| *start)
-            .fold(f64::INFINITY, f64::min);
-        let mode = self
-            .nearest(power, phases)
-            .filter(|_| power > (least / 2.0).max(IDLE));
+        let least = (self.modes.iter()).map(|(_, (start, _))| *start).fold(f64::INFINITY, f64::min);
+        let mode = self.nearest(power, phases).filter(|_| power > (least / 2.0).max(IDLE));
         self.run(mode, power);
     }
 
@@ -95,8 +85,7 @@ impl Ombc {
     }
 
     pub fn power(&self) -> f64 {
-        self.range()
-            .map_or(0.0, |(start, end)| start + self.factor * (end - start))
+        self.range().map_or(0.0, |(start, end)| start + self.factor * (end - start))
     }
 
     /// The phases of the charging mode; None in standby and where the offer has one mode
@@ -106,10 +95,7 @@ impl Ombc {
 
     /// The most power on offer, in W
     pub fn max_power(&self) -> f64 {
-        self.modes
-            .iter()
-            .map(|(_, (_, end))| *end)
-            .fold(0.0, f64::max)
+        self.modes.iter().map(|(_, (_, end))| *end).fold(0.0, f64::max)
     }
 
     /// The timers that run, with their end
@@ -125,9 +111,7 @@ impl Ombc {
             power_ranges: vec![PowerRange {
                 // Standby, without phases of its own, takes those of the mode with the
                 // most phases
-                commodity_quantity: quantity(
-                    phases.unwrap_or(self.modes.last().map_or(1, |m| m.0)),
-                ),
+                commodity_quantity: quantity(phases.unwrap_or(self.modes.last().map_or(1, |m| m.0))),
                 start_of_range: start,
                 end_of_range: end,
             }],
@@ -148,17 +132,11 @@ impl Ombc {
             }
         };
         let all = std::iter::once(None).chain(self.modes.iter().map(|(phases, _)| Some(*phases)));
-        let pairs = all
-            .clone()
-            .flat_map(|from| all.clone().map(move |to| (from, to)));
+        let pairs = all.clone().flat_map(|from| all.clone().map(move |to| (from, to)));
         SystemDescription {
             message_id: Id::generate(),
             operation_modes: std::iter::once(mode(None, (0.0, 0.0)))
-                .chain(
-                    self.modes
-                        .iter()
-                        .map(|&(phases, range)| mode(Some(phases), range)),
-                )
+                .chain(self.modes.iter().map(|&(phases, range)| mode(Some(phases), range)))
                 .collect(),
             timers: TIMERS
                 .iter()
@@ -168,10 +146,7 @@ impl Ombc {
                     id: self.ids[label].clone(),
                 })
                 .collect(),
-            transitions: pairs
-                .filter(|(from, to)| from != to)
-                .map(transition)
-                .collect(),
+            transitions: pairs.filter(|(from, to)| from != to).map(transition).collect(),
             valid_from: now,
         }
     }
@@ -215,9 +190,7 @@ impl Ombc {
         due.sort_by_key(|i| i.execution_time);
         due.into_iter()
             .map(|i| {
-                let mode = self
-                    .mode_of(&i.operation_mode_id)
-                    .expect("dropped once gone");
+                let mode = self.mode_of(&i.operation_mode_id).expect("dropped once gone");
                 self.go(mode, i.operation_mode_factor, now);
                 (i.id, InstructionStatus::Succeeded)
             })
@@ -234,20 +207,15 @@ impl Ombc {
     /// The power range of the charging mode; None in standby
     fn range(&self) -> Option<(f64, f64)> {
         let mode = self.mode?;
-        self.modes
-            .iter()
-            .find(|(phases, _)| *phases == mode)
-            .map(|(_, range)| *range)
+        self.modes.iter().find(|(phases, _)| *phases == mode).map(|(_, range)| *range)
     }
 
     /// The charging mode on `phases` where there is one, so that the phases don't switch
     /// without the CEM; else the one nearest to `power`, on the most phases where both reach it.
     fn nearest(&self, power: f64, phases: Option<u8>) -> Option<u8> {
-        let distance =
-            |(_, (start, end)): &&(u8, (f64, f64))| (power.max(*start).min(*end) - power).abs();
+        let distance = |(_, (start, end)): &&(u8, (f64, f64))| (power.max(*start).min(*end) - power).abs();
         let on_phases = self.modes.iter().find(|(p, _)| Some(*p) == phases);
-        let nearest =
-            || (self.modes.iter().rev()).min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let nearest = || (self.modes.iter().rev()).min_by(|a, b| distance(a).total_cmp(&distance(b)));
         on_phases.or_else(nearest).map(|(p, _)| *p)
     }
 
@@ -327,10 +295,7 @@ mod tests {
         let three = (ElectricPower3PhaseSymmetric, 4140.0, 11040.0);
         for (offer, modes) in [
             (Offer::OnePhase((1380.0, 3680.0)), vec![(ONE_PHASE, one)]),
-            (
-                Offer::ThreePhases((4140.0, 11040.0)),
-                vec![(THREE_PHASES, three)],
-            ),
+            (Offer::ThreePhases((4140.0, 11040.0)), vec![(THREE_PHASES, three)]),
             (SWITCHING, vec![(ONE_PHASE, one), (THREE_PHASES, three)]),
             (
                 Offer::ThreePhases((1.0, 50000.0)),
@@ -342,14 +307,12 @@ mod tests {
             let d = ombc.description(Utc::now());
             let ranges: Vec<_> = (d.operation_modes.iter())
                 .map(|m| {
-                    let [r] = &m.power_ranges[..] else {
-                        panic!("one range")
-                    };
+                    let [r] = &m.power_ranges[..] else { panic!("one range") };
                     let range = (r.commodity_quantity, r.start_of_range, r.end_of_range);
                     (labelled(&ombc, &m.id), range)
                 })
                 .collect();
-            let standby = (STANDBY, (modes.last().unwrap().1 .0, 0.0, 0.0));
+            let standby = (STANDBY, (modes.last().unwrap().1.0, 0.0, 0.0));
             let expected: Vec<_> = std::iter::once(standby).chain(modes).collect();
             assert_eq!(ranges, expected, "{offer:?}");
         }
@@ -382,11 +345,7 @@ mod tests {
             .map(|t| {
                 let (from, to) = (labelled(&ombc, &t.from), labelled(&ombc, &t.to));
                 let (start, blocking) = (labels(&t.start_timers), labels(&t.blocking_timers));
-                format!(
-                    "{from} -> {to}: start {}; blocked by {}",
-                    start.join(", "),
-                    blocking.join(", ")
-                )
+                format!("{from} -> {to}: start {}; blocked by {}", start.join(", "), blocking.join(", "))
             })
             .collect();
         table.sort();
@@ -401,18 +360,10 @@ mod tests {
                 "Standby -> 3 phases: start Off hysteresis, Step hysteresis; blocked by On hysteresis",
             ]
         );
-        let timers: Vec<_> = (d.timers.iter())
-            .map(|t| (labelled(&ombc, &t.id), *t.duration))
-            .collect();
+        let timers: Vec<_> = (d.timers.iter()).map(|t| (labelled(&ombc, &t.id), *t.duration)).collect();
         assert_eq!(
             timers,
-            [
-                (ON, 30_000),
-                (OFF, 300_000),
-                (STEP, 15_000),
-                (TO_ONE, 15_000),
-                (TO_THREE, 25_000)
-            ]
+            [(ON, 30_000), (OFF, 300_000), (STEP, 15_000), (TO_ONE, 15_000), (TO_THREE, 25_000)]
         );
     }
 
@@ -421,36 +372,12 @@ mod tests {
         const SWITCHING_32A: Offer = Offer::OneOrThreePhases((4140.0, 22080.0));
         const DC: Offer = Offer::ThreePhases((1.0, 50000.0));
         for (offer, power, phases, mode, factor) in [
-            (
-                SWITCHING_32A,
-                5000.0,
-                Some(3),
-                Some(3),
-                (5000.0 - 4140.0) / 17940.0,
-            ),
-            (
-                SWITCHING_32A,
-                5000.0,
-                Some(1),
-                Some(1),
-                (5000.0 - 1380.0) / 5980.0,
-            ),
+            (SWITCHING_32A, 5000.0, Some(3), Some(3), (5000.0 - 4140.0) / 17940.0),
+            (SWITCHING_32A, 5000.0, Some(1), Some(1), (5000.0 - 1380.0) / 5980.0),
             (SWITCHING_32A, 4000.0, Some(3), Some(3), 0.0),
             (SWITCHING_32A, 7680.0, Some(1), Some(1), 1.0),
-            (
-                SWITCHING_32A,
-                2000.0,
-                None,
-                Some(1),
-                (2000.0 - 1380.0) / 5980.0,
-            ),
-            (
-                SWITCHING_32A,
-                5000.0,
-                None,
-                Some(3),
-                (5000.0 - 4140.0) / 17940.0,
-            ),
+            (SWITCHING_32A, 2000.0, None, Some(1), (2000.0 - 1380.0) / 5980.0),
+            (SWITCHING_32A, 5000.0, None, Some(3), (5000.0 - 4140.0) / 17940.0),
             (SWITCHING_32A, 700.0, Some(1), Some(1), 0.0),
             (SWITCHING_32A, 100.0, Some(1), None, 1.0),
             (DC, 20.0, None, None, 1.0),
@@ -473,11 +400,7 @@ mod tests {
         assert!((ombc.power() - 5000.0).abs() < 1e-9);
         ombc.activate(1500.0, Some(1));
         ombc.offer(Offer::ThreePhases((4140.0, 16560.0)));
-        assert_eq!(
-            (ombc.mode, ombc.factor),
-            (Some(3), 0.0),
-            "the mode gone, no stop"
-        );
+        assert_eq!((ombc.mode, ombc.factor), (Some(3), 0.0), "the mode gone, no stop");
     }
 
     #[test]
@@ -485,24 +408,13 @@ mod tests {
         let mut ombc = Ombc::new();
         ombc.offer(SWITCHING);
         let t0 = Utc::now();
-        let running = |ombc: &Ombc, t| {
-            ombc.running(t)
-                .map(|(id, _)| labelled(ombc, id))
-                .collect::<Vec<_>>()
-        };
+        let running = |ombc: &Ombc, t| ombc.running(t).map(|(id, _)| labelled(ombc, id)).collect::<Vec<_>>();
         ombc.go(Some(3), 1.0, t0);
         let t = t0 + TimeDelta::seconds(10);
         ombc.go(Some(1), 1.0, t);
         assert_eq!(running(&ombc, t), [OFF, TO_THREE, STEP], "Off still runs");
-        let step = ombc
-            .timers
-            .iter()
-            .find(|(id, _)| labelled(&ombc, id) == STEP);
-        assert_eq!(
-            step.unwrap().1,
-            t + TimeDelta::seconds(15),
-            "Step started again"
-        );
+        let step = ombc.timers.iter().find(|(id, _)| labelled(&ombc, id) == STEP);
+        assert_eq!(step.unwrap().1, t + TimeDelta::seconds(15), "Step started again");
         assert_eq!(ombc.phases(), Some(1));
     }
 }

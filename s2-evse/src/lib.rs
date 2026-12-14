@@ -19,9 +19,8 @@ mod pebc;
 
 use chrono::{DateTime, Utc};
 use s2energy::common::{
-    Commodity, CommodityQuantity, ControlType, Duration, EnergyManagementRole, Handshake, Id,
-    InstructionStatus, InstructionStatusUpdate, Message, PowerMeasurement, PowerValue,
-    ReceptionStatus, ReceptionStatusValues, ResourceManagerDetails, Role, RoleType,
+    Commodity, CommodityQuantity, ControlType, Duration, EnergyManagementRole, Handshake, Id, InstructionStatus, InstructionStatusUpdate,
+    Message, PowerMeasurement, PowerValue, ReceptionStatus, ReceptionStatusValues, ResourceManagerDetails, Role, RoleType,
 };
 
 /// The power in W that a meter's idle reading stays below
@@ -236,10 +235,7 @@ impl ResourceManager {
     /// once it selected a control type.
     pub fn measured(&mut self, values: Vec<PowerValue>, now: DateTime<Utc>) -> Vec<Message> {
         self.power = values.iter().map(|v| v.value).sum();
-        let per_phase = |v: &&PowerValue| {
-            v.commodity_quantity != CommodityQuantity::ElectricPower3PhaseSymmetric
-                && v.value >= IDLE
-        };
+        let per_phase = |v: &&PowerValue| v.commodity_quantity != CommodityQuantity::ElectricPower3PhaseSymmetric && v.value >= IDLE;
         self.measured_phases = match values.iter().filter(per_phase).count() {
             0 => None,
             1 => Some(1),
@@ -266,10 +262,7 @@ impl ResourceManager {
             return Vec::new();
         }
         let done = self.ombc.due(now);
-        let mut out: Vec<Message> = done
-            .into_iter()
-            .map(|(id, status)| instruction_status(id, status, now))
-            .collect();
+        let mut out: Vec<Message> = done.into_iter().map(|(id, status)| instruction_status(id, status, now)).collect();
         if !out.is_empty() {
             out.extend(self.mode_status(now));
         }
@@ -390,11 +383,7 @@ impl ResourceManager {
                     return invalid("PEBC is not active");
                 }
                 let statuses = self.pebc.instruct(instruction, now);
-                answers.extend(
-                    statuses
-                        .into_iter()
-                        .map(|(id, s)| instruction_status(id, s, now)),
-                );
+                answers.extend(statuses.into_iter().map(|(id, s)| instruction_status(id, s, now)));
                 Ok(())
             }
             Message::RevokeObject(revoke) => {
@@ -409,12 +398,7 @@ impl ResourceManager {
         }
     }
 
-    fn instruct_modes(
-        &mut self,
-        instruction: s2energy::ombc::Instruction,
-        now: DateTime<Utc>,
-        answers: &mut Vec<Message>,
-    ) {
+    fn instruct_modes(&mut self, instruction: s2energy::ombc::Instruction, now: DateTime<Utc>, answers: &mut Vec<Message>) {
         let id = instruction.id.clone();
         let status = self.ombc.instruct(instruction, now);
         let executed = status == InstructionStatus::Succeeded;
@@ -444,14 +428,9 @@ impl ResourceManager {
             ControlType::PowerEnvelopeBasedControl,
             ControlType::FillRateBasedControl,
         ];
-        let offered = |c: &ControlType| {
-            self.offer.is_some()
-                && (*c != ControlType::FillRateBasedControl || self.frbc.has_goal())
-        };
+        let offered = |c: &ControlType| self.offer.is_some() && (*c != ControlType::FillRateBasedControl || self.frbc.has_goal());
         let steered = steered.into_iter().filter(offered);
-        std::iter::once(ControlType::NotControlable)
-            .chain(steered)
-            .collect()
+        std::iter::once(ControlType::NotControlable).chain(steered).collect()
     }
 
     fn details(&self) -> Message {
@@ -559,7 +538,7 @@ pub fn to_json(message: &Message) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     #[test]
     fn power_is_per_phase_where_the_meter_has_it() {
@@ -568,10 +547,7 @@ mod tests {
             values.into_iter().map(|v| (v.commodity_quantity, v.value)).collect()
         };
         let per_phase = power_values(Some(7000.0), [Some(3500.0), Some(3500.0), None]);
-        assert_eq!(
-            quantities(per_phase),
-            [(ElectricPowerL1, 3500.0), (ElectricPowerL2, 3500.0)]
-        );
+        assert_eq!(quantities(per_phase), [(ElectricPowerL1, 3500.0), (ElectricPowerL2, 3500.0)]);
         let total = power_values(Some(7000.0), [None; 3]);
         assert_eq!(quantities(total), [(ElectricPower3PhaseSymmetric, 7000.0)]);
         assert!(power_values(None, [None; 3]).is_empty());
@@ -592,41 +568,26 @@ mod tests {
 
     fn types(out: &[Message]) -> Vec<String> {
         let json = |m| serde_json::to_value(m).unwrap()["message_type"].clone();
-        out.iter()
-            .map(|m| json(m).as_str().unwrap().to_string())
-            .collect()
+        out.iter().map(|m| json(m).as_str().unwrap().to_string()).collect()
     }
 
     /// Through the handshake to `control`; the system description, where OMBC.
-    fn connected(
-        control: &str,
-        power: f64,
-    ) -> (ResourceManager, Option<s2energy::ombc::SystemDescription>) {
+    fn connected(control: &str, power: f64) -> (ResourceManager, Option<s2energy::ombc::SystemDescription>) {
         connected_with(ONE_PHASE, control, power)
     }
 
-    fn connected_with(
-        offer: Offer,
-        control: &str,
-        power: f64,
-    ) -> (ResourceManager, Option<s2energy::ombc::SystemDescription>) {
+    fn connected_with(offer: Offer, control: &str, power: f64) -> (ResourceManager, Option<s2energy::ombc::SystemDescription>) {
         let mut rm = ResourceManager::new(Details::default());
         rm.set_offer(Some(offer), now());
         let power = PowerValue {
             commodity_quantity: CommodityQuantity::ElectricPower3PhaseSymmetric,
             value: power,
         };
-        assert!(
-            rm.measured(vec![power], now()).is_empty(),
-            "no control type yet"
-        );
+        assert!(rm.measured(vec![power], now()).is_empty(), "no control type yet");
         assert_eq!(types(&rm.connect()), ["Handshake"]);
         let handshake = json!({"message_type": "Handshake", "role": "CEM",
             "supported_protocol_versions": ["0.0.2-beta"]});
-        assert_eq!(
-            types(&rm.receive(cem(handshake), now())),
-            ["ReceptionStatus"]
-        );
+        assert_eq!(types(&rm.receive(cem(handshake), now())), ["ReceptionStatus"]);
         let response = json!({"message_type": "HandshakeResponse",
             "selected_protocol_version": "0.0.2-beta"});
         let out = rm.receive(cem(response), now());
@@ -642,11 +603,9 @@ mod tests {
 
     fn instruction(mode: &Id, factor: f64, at: DateTime<Utc>) -> (Id, Message) {
         let id = Id::generate();
-        let message = cem(
-            json!({"message_type": "OMBC.Instruction", "id": id.to_string(),
+        let message = cem(json!({"message_type": "OMBC.Instruction", "id": id.to_string(),
             "execution_time": at, "operation_mode_id": mode.to_string(),
-            "operation_mode_factor": factor, "abnormal_condition": false}),
-        );
+            "operation_mode_factor": factor, "abnormal_condition": false}));
         (id, message)
     }
 
@@ -681,10 +640,7 @@ mod tests {
         assert_eq!(rm.limit(now()), Some(0.0));
         let (_, message) = instruction(charging, 0.0, now());
         let out = rm.receive(message, now());
-        assert_eq!(
-            types(&out),
-            ["ReceptionStatus", "InstructionStatusUpdate", "OMBC.Status"]
-        );
+        assert_eq!(types(&out), ["ReceptionStatus", "InstructionStatusUpdate", "OMBC.Status"]);
         assert_eq!(status_of(&out), [InstructionStatus::Succeeded]);
         assert_eq!(rm.limit(now()), Some(1380.0), "6 A");
         rm.receive(instruction(charging, 1.0, now()).1, now());
@@ -704,25 +660,14 @@ mod tests {
     #[test]
     fn a_cem_switches_phases() {
         let switching = Offer::OneOrThreePhases((4140.0, 22080.0));
-        let (mut rm, description) =
-            connected_with(switching, "OPERATION_MODE_BASED_CONTROL", 10900.0);
+        let (mut rm, description) = connected_with(switching, "OPERATION_MODE_BASED_CONTROL", 10900.0);
         let modes = description.unwrap().operation_modes;
-        let labels: Vec<_> = modes
-            .iter()
-            .map(|m| m.diagnostic_label.as_deref())
-            .collect();
+        let labels: Vec<_> = modes.iter().map(|m| m.diagnostic_label.as_deref()).collect();
         assert_eq!(labels, [Some("Standby"), Some("1 phase"), Some("3 phases")]);
-        assert!(
-            (rm.limit(now()).unwrap() - 10900.0).abs() < 1e-9,
-            "the car's power"
-        );
+        assert!((rm.limit(now()).unwrap() - 10900.0).abs() < 1e-9, "the car's power");
         assert_eq!(rm.phases(), Some(3));
         rm.receive(instruction(&modes[1].id, 0.5, now()).1, now());
-        assert_eq!(
-            (rm.limit(now()), rm.phases()),
-            (Some(4370.0), Some(1)),
-            "19 A"
-        );
+        assert_eq!((rm.limit(now()), rm.phases()), (Some(4370.0), Some(1)), "19 A");
         rm.receive(instruction(&modes[0].id, 1.0, now()).1, now());
         assert_eq!((rm.limit(now()), rm.phases()), (Some(0.0), None));
     }
@@ -736,10 +681,7 @@ mod tests {
             commodity_quantity: CommodityQuantity::ElectricPowerL1,
             value: 1000.0,
         };
-        assert_eq!(
-            types(&rm.measured(vec![power], now())),
-            ["PowerMeasurement"]
-        );
+        assert_eq!(types(&rm.measured(vec![power], now())), ["PowerMeasurement"]);
     }
 
     #[test]
@@ -756,10 +698,7 @@ mod tests {
         let charging = description.unwrap().operation_modes[1].id.clone();
         let later = now() + chrono::Duration::seconds(10);
         let (id, message) = instruction(&charging, 0.0, later);
-        assert_eq!(
-            status_of(&rm.receive(message, now())),
-            [InstructionStatus::Accepted]
-        );
+        assert_eq!(status_of(&rm.receive(message, now())), [InstructionStatus::Accepted]);
         assert!(rm.tick(now()).is_empty());
         assert_eq!(rm.limit(now()), Some(0.0));
         let out = rm.tick(later);
@@ -775,14 +714,9 @@ mod tests {
         let later = now() + chrono::Duration::seconds(10);
         let (id, message) = instruction(&charging, 1.0, later);
         rm.receive(message, now());
-        let revoke = cem(
-            json!({"message_type": "RevokeObject", "object_id": id.to_string(),
-            "object_type": "OMBC.Instruction"}),
-        );
-        assert_eq!(
-            status_of(&rm.receive(revoke, now())),
-            [InstructionStatus::Revoked]
-        );
+        let revoke = cem(json!({"message_type": "RevokeObject", "object_id": id.to_string(),
+            "object_type": "OMBC.Instruction"}));
+        assert_eq!(status_of(&rm.receive(revoke, now())), [InstructionStatus::Revoked]);
         assert!(rm.tick(later).is_empty());
         assert_eq!(rm.limit(now()), Some(0.0));
     }
@@ -805,8 +739,7 @@ mod tests {
     #[test]
     fn a_new_offer_aborts_instructions_for_modes_gone_and_keeps_the_power() {
         let switching = Offer::OneOrThreePhases((4140.0, 22080.0));
-        let (mut rm, description) =
-            connected_with(switching, "OPERATION_MODE_BASED_CONTROL", 4370.0);
+        let (mut rm, description) = connected_with(switching, "OPERATION_MODE_BASED_CONTROL", 4370.0);
         let one_phase = &description.unwrap().operation_modes[1];
         let later = now() + chrono::Duration::seconds(10);
         let (id, message) = instruction(&one_phase.id, 1.0, later);
@@ -827,16 +760,11 @@ mod tests {
         let Message::ResourceManagerDetails(d) = &out[0] else {
             unreachable!()
         };
-        assert!(d
-            .available_control_types
-            .contains(&ControlType::OperationModeBasedControl));
+        assert!(d.available_control_types.contains(&ControlType::OperationModeBasedControl));
         let select = json!({"message_type": "SelectControlType",
             "control_type": "OPERATION_MODE_BASED_CONTROL"});
         let out = rm.receive(cem(select), now());
-        assert_eq!(
-            types(&out),
-            ["ReceptionStatus", "OMBC.SystemDescription", "OMBC.Status"]
-        );
+        assert_eq!(types(&out), ["ReceptionStatus", "OMBC.SystemDescription", "OMBC.Status"]);
         assert_eq!(rm.limit(now()), Some(0.0));
     }
 
@@ -886,14 +814,12 @@ mod tests {
             .map(|u| json!({"duration": 60_000, "lower_limit": 0.0, "upper_limit": u}))
             .collect();
         let id = Id::generate();
-        let message = cem(
-            json!({"message_type": "PEBC.Instruction", "id": id.to_string(),
+        let message = cem(json!({"message_type": "PEBC.Instruction", "id": id.to_string(),
             "execution_time": at, "abnormal_condition": false,
             "power_constraints_id": constraints.to_string(),
             "power_envelopes": [{"id": Id::generate().to_string(),
                 "commodity_quantity": "ELECTRIC.POWER.L1",
-                "power_envelope_elements": elements}]}),
-        );
+                "power_envelope_elements": elements}]}));
         (id, message)
     }
 
@@ -906,25 +832,13 @@ mod tests {
         let (mut rm, _) = connected("NOT_CONTROLABLE", 0.0);
         let c = pebc(&mut rm);
         let ranges: Vec<_> = (c.allowed_limit_ranges.iter())
-            .map(|r| {
-                (
-                    r.range_boundary.start_of_range,
-                    r.range_boundary.end_of_range,
-                )
-            })
+            .map(|r| (r.range_boundary.start_of_range, r.range_boundary.end_of_range))
             .collect();
-        assert_eq!(
-            ranges,
-            [(0.0, 0.0), (1380.0, 7360.0), (0.0, 0.0)],
-            "upper, upper, lower"
-        );
+        assert_eq!(ranges, [(0.0, 0.0), (1380.0, 7360.0), (0.0, 0.0)], "upper, upper, lower");
         assert!(rm.steering());
         assert_eq!(rm.limit(now()), None, "no envelope yet");
         let (id, message) = envelope(&c.id, &[2000.0, 0.0], now());
-        assert_eq!(
-            status_of(&rm.receive(message, now())),
-            [InstructionStatus::Started]
-        );
+        assert_eq!(status_of(&rm.receive(message, now())), [InstructionStatus::Started]);
         assert_eq!(rm.limit(at(30)), Some(2000.0));
         assert_eq!(rm.limit(at(90)), Some(0.0));
         let out = rm.tick(at(130));
@@ -950,11 +864,7 @@ mod tests {
             assert_eq!(status_of(&out), [InstructionStatus::Rejected], "{uppers:?}");
         }
         let out = rm.receive(envelope(&Id::generate(), &[2000.0], now()).1, now());
-        assert_eq!(
-            status_of(&out),
-            [InstructionStatus::Rejected],
-            "other constraints"
-        );
+        assert_eq!(status_of(&out), [InstructionStatus::Rejected], "other constraints");
     }
 
     #[test]
@@ -970,11 +880,7 @@ mod tests {
         assert_ne!(new.id, c.id);
         assert_eq!(rm.limit(now()), Some(3680.0));
         let out = rm.receive(envelope(&c.id, &[2000.0], now()).1, now());
-        assert_eq!(
-            status_of(&out),
-            [InstructionStatus::Rejected],
-            "old constraints"
-        );
+        assert_eq!(status_of(&out), [InstructionStatus::Rejected], "old constraints");
     }
 
     #[test]
@@ -983,14 +889,9 @@ mod tests {
         let c = pebc(&mut rm);
         let (id, message) = envelope(&c.id, &[2000.0], now());
         rm.receive(message, now());
-        let revoke = cem(
-            json!({"message_type": "RevokeObject", "object_id": id.to_string(),
-            "object_type": "PEBC.Instruction"}),
-        );
-        assert_eq!(
-            status_of(&rm.receive(revoke, now())),
-            [InstructionStatus::Revoked]
-        );
+        let revoke = cem(json!({"message_type": "RevokeObject", "object_id": id.to_string(),
+            "object_type": "PEBC.Instruction"}));
+        assert_eq!(status_of(&rm.receive(revoke, now())), [InstructionStatus::Revoked]);
         assert_eq!(rm.limit(now()), None);
     }
 
@@ -1043,11 +944,9 @@ mod tests {
     }
 
     fn frbc_instruction(actuator: &Id, mode: &Id, factor: f64, at: DateTime<Utc>) -> Message {
-        cem(
-            json!({"message_type": "FRBC.Instruction", "id": Id::generate().to_string(),
+        cem(json!({"message_type": "FRBC.Instruction", "id": Id::generate().to_string(),
             "actuator_id": actuator.to_string(), "operation_mode": mode.to_string(),
-            "operation_mode_factor": factor, "execution_time": at, "abnormal_condition": false}),
-        )
+            "operation_mode_factor": factor, "execution_time": at, "abnormal_condition": false}))
     }
 
     fn targets(out: &[Message]) -> Vec<Vec<(u64, f64)>> {
@@ -1067,42 +966,32 @@ mod tests {
     fn frbc_steers_with_the_modes_and_a_storage() {
         let (mut rm, _) = connected("NOT_CONTROLABLE", 0.0);
         let out = frbc(&mut rm);
-        let [_, Message::FrbcSystemDescription(d), Message::FrbcActuatorStatus(_), Message::FrbcStorageStatus(s), Message::FrbcFillLevelTargetProfile(_)] =
-            &out[..]
+        let [
+            _,
+            Message::FrbcSystemDescription(d),
+            Message::FrbcActuatorStatus(_),
+            Message::FrbcStorageStatus(s),
+            Message::FrbcFillLevelTargetProfile(_),
+        ] = &out[..]
         else {
             panic!("{:?}", types(&out))
         };
         assert_eq!(s.present_fill_level, 2.0);
-        assert_eq!(
-            d.storage.fill_level_range.end_of_range, 60.0,
-            "the capacity"
-        );
+        assert_eq!(d.storage.fill_level_range.end_of_range, 60.0, "the capacity");
         assert_eq!(targets(&out), [[(120, 0.0), (15, 12.0)]]);
         let actuator = &d.actuators[0];
         assert_eq!(actuator.operation_modes.len(), 2, "standby, charging");
         let charging = &actuator.operation_modes[1];
         let rate = &charging.elements[0].fill_rate;
-        assert_eq!(
-            (rate.start_of_range, rate.end_of_range),
-            (1380.0 / 3.6e6, 7360.0 / 3.6e6)
-        );
-        let out = rm.receive(
-            frbc_instruction(&actuator.id, &charging.id, 0.0, now()),
-            now(),
-        );
+        assert_eq!((rate.start_of_range, rate.end_of_range), (1380.0 / 3.6e6, 7360.0 / 3.6e6));
+        let out = rm.receive(frbc_instruction(&actuator.id, &charging.id, 0.0, now()), now());
         assert_eq!(status_of(&out), [InstructionStatus::Succeeded]);
         assert_eq!(
             types(&out)[2..],
-            [
-                "FRBC.ActuatorStatus",
-                "FRBC.TimerStatus",
-                "FRBC.TimerStatus"
-            ],
+            ["FRBC.ActuatorStatus", "FRBC.TimerStatus", "FRBC.TimerStatus"],
             "Off and Step hysteresis"
         );
-        let Message::FrbcActuatorStatus(a) = &out[2] else {
-            unreachable!()
-        };
+        let Message::FrbcActuatorStatus(a) = &out[2] else { unreachable!() };
         assert_eq!(a.active_operation_mode_id, charging.id);
         assert_eq!(rm.limit(now()), Some(1380.0));
         assert!(rm.steering());
@@ -1117,18 +1006,11 @@ mod tests {
         };
         let actuator = &d.actuators[0];
         let n = actuator.operation_modes.len();
-        assert_eq!(
-            actuator.transitions.len(),
-            n * (n - 1),
-            "every mode to every other"
-        );
+        assert_eq!(actuator.transitions.len(), n * (n - 1), "every mode to every other");
         let mode = |i: usize| &actuator.operation_modes[i].id;
         let plan = [(0, 1, 1.0), (900, 1, 0.0), (1800, 0, 1.0)]; // 32 A, 6 A, Standby
         for (t, m, factor) in plan {
-            let out = rm.receive(
-                frbc_instruction(&actuator.id, mode(m), factor, at(t)),
-                now(),
-            );
+            let out = rm.receive(frbc_instruction(&actuator.id, mode(m), factor, at(t)), now());
             let accepted = if t == 0 {
                 InstructionStatus::Succeeded
             } else {
@@ -1139,10 +1021,7 @@ mod tests {
         assert_eq!(rm.limit(now()), Some(7360.0));
         assert_eq!(status_of(&rm.tick(at(900))), [InstructionStatus::Succeeded]);
         assert_eq!(rm.limit(at(900)), Some(1380.0));
-        assert_eq!(
-            status_of(&rm.tick(at(1800))),
-            [InstructionStatus::Succeeded]
-        );
+        assert_eq!(status_of(&rm.tick(at(1800))), [InstructionStatus::Succeeded]);
         assert_eq!(rm.limit(at(1800)), Some(0.0));
     }
 
@@ -1150,9 +1029,7 @@ mod tests {
     fn frbc_is_offered_only_while_the_car_tells_its_goal() {
         let (mut rm, _) = connected("NOT_CONTROLABLE", 0.0);
         let offered = |out: &[Message]| match out {
-            [Message::ResourceManagerDetails(d)] => d
-                .available_control_types
-                .contains(&ControlType::FillRateBasedControl),
+            [Message::ResourceManagerDetails(d)] => d.available_control_types.contains(&ControlType::FillRateBasedControl),
             _ => panic!("{:?}", types(out)),
         };
         assert!(rm.set_storage(BATTERY, now()).is_empty());
@@ -1176,11 +1053,7 @@ mod tests {
             "free over the 2 h 15 min of the last goal, then the new one"
         );
         let out = rm.set_storage(goal(10.0, at(7200)), now());
-        assert_eq!(
-            targets(&out),
-            [[(120, 0.0), (15, 12.0)]],
-            "a later one covers it"
-        );
+        assert_eq!(targets(&out), [[(120, 0.0), (15, 12.0)]], "a later one covers it");
     }
 
     #[test]
@@ -1207,9 +1080,7 @@ mod tests {
         };
         let mode = &d.actuators[0].operation_modes[1].id;
         let out = rm.receive(frbc_instruction(&Id::generate(), mode, 1.0, now()), now());
-        let Message::ReceptionStatus(r) = &out[0] else {
-            unreachable!()
-        };
+        let Message::ReceptionStatus(r) = &out[0] else { unreachable!() };
         assert_eq!(r.status, ReceptionStatusValues::InvalidContent);
         assert_eq!(rm.limit(now()), Some(0.0));
     }
@@ -1239,14 +1110,10 @@ mod tests {
             ..goal(10.0, at(7200))
         };
         let out = rm.set_storage(soc, now());
-        let [Message::FrbcSystemDescription(d), .., Message::FrbcStorageStatus(s), _] = &out[..]
-        else {
+        let [Message::FrbcSystemDescription(d), .., Message::FrbcStorageStatus(s), _] = &out[..] else {
             panic!("{:?}", types(&out))
         };
-        assert_eq!(
-            d.storage.fill_level_range.end_of_range, 60.0,
-            "the capacity"
-        );
+        assert_eq!(d.storage.fill_level_range.end_of_range, 60.0, "the capacity");
         assert_eq!(s.present_fill_level, 30.0);
         assert_eq!(targets(&out), [[(120, 0.0), (15, 40.0)]]);
     }
@@ -1260,33 +1127,19 @@ mod tests {
             ..goal(needed, at(7200))
         };
         let out = rm.set_storage(charged(5.0, 10.0), now());
-        assert_eq!(
-            types(&out),
-            ["FRBC.StorageStatus"],
-            "the goal stays at 12 kWh"
-        );
+        assert_eq!(types(&out), ["FRBC.StorageStatus"], "the goal stays at 12 kWh");
         let out = rm.set_storage(charged(5.0, 7.0), now());
         assert!(out.is_empty(), "told again: still 12 kWh");
         let out = rm.set_storage(charged(5.0, 10.0), now());
-        assert_eq!(
-            targets(&out),
-            [[(120, 0.0), (15, 15.0)]],
-            "told anew: 15 kWh"
-        );
+        assert_eq!(targets(&out), [[(120, 0.0), (15, 15.0)]], "told anew: 15 kWh");
     }
 
     #[test]
     fn a_departure_now_or_far_off_is_none() {
         for (case, departure) in [("now", now()), ("in 30 days", at(30 * 24 * 3600))] {
             let (mut rm, _) = connected("NOT_CONTROLABLE", 0.0);
-            assert!(
-                rm.set_storage(goal(10.0, departure), now()).is_empty(),
-                "{case}"
-            );
-            assert!(
-                rm.set_storage(goal(10.0, departure), at(1)).is_empty(),
-                "{case}"
-            );
+            assert!(rm.set_storage(goal(10.0, departure), now()).is_empty(), "{case}");
+            assert!(rm.set_storage(goal(10.0, departure), at(1)).is_empty(), "{case}");
         }
     }
 
@@ -1332,9 +1185,7 @@ mod tests {
         let response = json!({"message_type": "HandshakeResponse",
             "selected_protocol_version": "1.0.0"});
         let out = rm.receive(cem(response), now());
-        let Message::ReceptionStatus(r) = &out[0] else {
-            unreachable!()
-        };
+        let Message::ReceptionStatus(r) = &out[0] else { unreachable!() };
         assert_eq!(r.status, ReceptionStatusValues::InvalidContent);
         assert_eq!(out.len(), 1, "no details");
     }

@@ -7,9 +7,8 @@ use crate::{Goal, Storage};
 use chrono::{DateTime, TimeDelta, Utc};
 use s2energy::common::{Commodity, Duration, Id, NumberRange};
 use s2energy::frbc::{
-    ActuatorDescription, ActuatorStatus, FillLevelTargetProfile, FillLevelTargetProfileElement,
-    Instruction, OperationMode, OperationModeElement, StorageDescription, StorageStatus,
-    SystemDescription, TimerStatus,
+    ActuatorDescription, ActuatorStatus, FillLevelTargetProfile, FillLevelTargetProfileElement, Instruction, OperationMode,
+    OperationModeElement, StorageDescription, StorageStatus, SystemDescription, TimerStatus,
 };
 use s2energy::ombc;
 
@@ -72,8 +71,7 @@ impl Frbc {
         if storage.goal != self.told || new_level {
             self.told = storage.goal;
             let departs = |g: &Goal| g.departure > now + SOON && g.departure < now + FAR;
-            let told =
-                (storage.goal.filter(departs)).map(|g| (self.fill_level() + g.needed, g.departure));
+            let told = (storage.goal.filter(departs)).map(|g| (self.fill_level() + g.needed, g.departure));
             let same = match (goal, told) {
                 (Some(old), Some(new)) => old.1 == new.1 && (old.0 - new.0).abs() < GOAL_STEP,
                 (old, new) => old.is_none() && new.is_none(),
@@ -210,10 +208,9 @@ impl Frbc {
     /// the capacity at 100 %, as the range is half-open; else the energy charged in the session
     fn fill_level(&self) -> f64 {
         let Storage { soc, capacity, .. } = self.storage;
-        soc.zip(capacity)
-            .map_or(self.storage.charged, |(soc, capacity)| {
-                (soc / 100.0 * capacity).min(capacity - 0.001)
-            })
+        soc.zip(capacity).map_or(self.storage.charged, |(soc, capacity)| {
+            (soc / 100.0 * capacity).min(capacity - 0.001)
+        })
     }
 
     /// The battery's capacity where the fill level is its energy; else the capacity, or

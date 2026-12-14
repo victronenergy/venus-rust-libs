@@ -27,11 +27,7 @@ pub fn number(v: &Value) -> Option<f64> {
 pub fn values(dict: ItemDict) -> Items {
     dict.into_iter()
         .filter_map(|(path, mut item)| {
-            let path = if path.starts_with('/') {
-                path
-            } else {
-                format!("/{path}")
-            };
+            let path = if path.starts_with('/') { path } else { format!("/{path}") };
             Some((path, item.remove("Value")?))
         })
         .collect()

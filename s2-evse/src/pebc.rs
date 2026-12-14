@@ -2,12 +2,11 @@
 //! which pauses charging, or from the least charging power to the most. The lower limit is 0 W,
 //! as the EVSE can't promise to draw power: that is up to the car.
 
-use crate::{quantity, Offer};
+use crate::{Offer, quantity};
 use chrono::{DateTime, TimeDelta, Utc};
 use s2energy::common::{CommodityQuantity, Id, InstructionStatus, NumberRange};
 use s2energy::pebc::{
-    AllowedLimitRange, Instruction, PowerConstraints, PowerEnvelopeConsequenceType,
-    PowerEnvelopeElement, PowerEnvelopeLimitType,
+    AllowedLimitRange, Instruction, PowerConstraints, PowerEnvelopeConsequenceType, PowerEnvelopeElement, PowerEnvelopeLimitType,
 };
 
 pub(crate) struct Pebc {
@@ -87,15 +86,9 @@ impl Pebc {
     /// Runs the instruction's envelope from now, or keeps it for its execution time; the ids and
     /// statuses to report. Rejected unless it holds one envelope, for the current constraints and
     /// within them.
-    pub fn instruct(
-        &mut self,
-        mut instruction: Instruction,
-        now: DateTime<Utc>,
-    ) -> Vec<(Id, InstructionStatus)> {
+    pub fn instruct(&mut self, mut instruction: Instruction, now: DateTime<Utc>) -> Vec<(Id, InstructionStatus)> {
         let (min, max) = self.range;
-        let fits = |e: &PowerEnvelopeElement| {
-            e.lower_limit <= 0.0 && (e.upper_limit == 0.0 || (min..=max).contains(&e.upper_limit))
-        };
+        let fits = |e: &PowerEnvelopeElement| e.lower_limit <= 0.0 && (e.upper_limit == 0.0 || (min..=max).contains(&e.upper_limit));
         let valid = instruction.power_constraints_id == self.constraints
             && matches!(&instruction.power_envelopes[..], [envelope]
                 if envelope.commodity_quantity == self.quantity
@@ -112,10 +105,7 @@ impl Pebc {
         instruction.execution_time = now;
         let replaced = self.running.replace(instruction);
         let replaced = replaced.map(|i| (i.id, InstructionStatus::Succeeded));
-        replaced
-            .into_iter()
-            .chain([(id, InstructionStatus::Started)])
-            .collect()
+        replaced.into_iter().chain([(id, InstructionStatus::Started)]).collect()
     }
 
     /// Starts the scheduled envelopes that are due, the last one winning, and ends the running
@@ -150,11 +140,8 @@ impl Pebc {
 /// The envelope's element at `now`; None after its end.
 fn element(i: &Instruction, now: DateTime<Utc>) -> Option<&PowerEnvelopeElement> {
     let mut end = i.execution_time;
-    i.power_envelopes[0]
-        .power_envelope_elements
-        .iter()
-        .find(|e| {
-            end += TimeDelta::milliseconds(*e.duration as i64);
-            now < end
-        })
+    i.power_envelopes[0].power_envelope_elements.iter().find(|e| {
+        end += TimeDelta::milliseconds(*e.duration as i64);
+        now < end
+    })
 }
