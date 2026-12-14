@@ -1,0 +1,39 @@
+# Notes for AI coding agents
+
+Rust libraries for Venus OS; README.md says what each crate does.
+
+This repository is public: write only what is already public. Name no
+unreleased product, feature or plan, and no repository that isn't public.
+Link only public sources, such as the Venus OS wiki, docs.s2standard.org and
+the public victronenergy repositories.
+
+## Crates
+
+- s2-evse: an S2 resource manager for an EVSE. It does no I/O and knows no
+  transport or platform; keep it so. The S2 types come from `s2energy`.
+- velib: Venus OS D-Bus services through the item API
+  (com.victronenergy.BusItem). Behave as velib_python and aiovelib do;
+  aiovelib is the reference.
+
+## Build and test
+
+- `rust-version` in Cargo.toml is the minimum Rust: use nothing newer, and
+  don't raise it without a reason.
+- `cargo fmt --check` and `cargo clippy --all-targets --all-features -- -D warnings`.
+- `cargo test -- --include-ignored`. The ignored tests run velib against a
+  private dbus-daemon, with Python services on it. They need dbus-daemon,
+  python3 with dbus-fast (or dbus-next) and aiovelib on PYTHONPATH, and
+  `LOCALSETTINGS` set to a checkout of victronenergy/localsettings, which
+  needs dbus-python, PyGObject, lxml and psutil.
+  `.github/workflows/ci.yml` sets this up.
+- The tests run on the default runtime, async-io. For tokio, check that it
+  builds: `cargo check -p velib --no-default-features --features tokio,blocking-api`.
+- GX devices are armv7: also build for `armv7-unknown-linux-gnueabihf`.
+
+## Writing
+
+- A doc comment says what an item is for and why, not how it works. D-Bus
+  paths and service names are constants, with a link to their documentation.
+- Commit titles: `<crate>: <lowercase imperative>`, such as
+  `velib: time out method calls`. The body says why. AI help gets the
+  trailer `Assisted-by: <agent>:<model>`.
