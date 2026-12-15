@@ -26,6 +26,8 @@ pub enum Reason {
     KeepAliveMissed,
     /// The CEM connected again, which starts a new session.
     ConnectedAgain,
+    /// The RM ended it, with [`Rm::end`].
+    Ended,
 }
 
 type OnEvent = Arc<dyn Fn(Event) + Send + Sync>;
@@ -56,8 +58,8 @@ struct Session {
 pub struct Rm(Session);
 
 impl Rm {
-    /// Serves the interface on `path` of `service`, which becomes an item of it. `on_event` runs on the connection's executor, for
-    /// Connected and Disconnected with the session locked, and must not call D-Bus; hand the event on instead.
+    /// Serves the interface on `path` of `service`, which becomes an item of it. `on_event` runs on the connection's executor or in [`Rm::end`],
+    /// for Connected and Disconnected with the session locked, and must not call D-Bus; hand the event on instead.
     pub async fn new(service: &Service, path: &str, on_event: impl Fn(Event) + Send + Sync + 'static) -> zbus::Result<Self> {
         let session = Session {
             state: Default::default(),
@@ -86,6 +88,17 @@ impl Rm {
         let emitter = self.0.emitter()?;
         Interface::send_message(&emitter, &client_id, message).await
     }
+
+    /// Ends the connected CEM's session and sends it Disconnect with `reason`, so that another CEM can connect at once; with none it
+    /// does nothing. A service that leaves the bus calls it before it does, while the CEM can still match the signal to the service.
+    pub async fn end(&self, reason: &str) -> zbus::Result<()> {
+        let Some(cem) = self.0.end(|_| true, Reason::Ended) else {
+            return Ok(());
+        };
+        let told = self.0.tell_disconnect(&cem.client_id, reason).await;
+        self.0.show().await;
+        told
+    }
 }
 
 impl Session {
@@ -108,11 +121,11 @@ impl Session {
         }
     }
 
-    /// Ends the session where `ours` holds for it, and tells on_event before another session can start; whether it did.
-    fn end(&self, ours: impl FnOnce(&Cem) -> bool, reason: Reason) -> bool {
+    /// Ends the session where `ours` holds for it, and tells on_event before another session can start; the CEM it ended.
+    fn end(&self, ours: impl FnOnce(&Cem) -> bool, reason: Reason) -> Option<Cem> {
         let mut state = self.state.lock().unwrap();
-        let ended = state.cem.take_if(|c| ours(c)).is_some();
-        if ended {
+        let ended = state.cem.take_if(|c| ours(c));
+        if ended.is_some() {
             (self.on_event)(Event::Disconnected(reason));
         }
         ended
@@ -142,7 +155,7 @@ impl Session {
             async_io::Timer::after(interval).await;
             let missed = |c: &Cem| c.last_seen.elapsed() > deadline;
             let ours = |c: &Cem| c.session == session;
-            if self.end(|c| ours(c) && missed(c), Reason::KeepAliveMissed) {
+            if self.end(|c| ours(c) && missed(c), Reason::KeepAliveMissed).is_some() {
                 let _ = self.tell_disconnect(&client_id, "KeepAlive missed").await;
                 self.show().await;
             }
@@ -189,7 +202,7 @@ impl Interface {
     }
 
     async fn disconnect(&self, client_id: String) -> zbus::fdo::Result<()> {
-        if self.0.end(|c| c.client_id == client_id, Reason::Left) {
+        if self.0.end(|c| c.client_id == client_id, Reason::Left).is_some() {
             self.0.show().await;
         } else {
             self.0.tell_disconnect(&client_id, "Not connected").await?;

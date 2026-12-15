@@ -122,6 +122,24 @@ fn drops_a_cem_that_misses_its_keep_alive() {
 
 #[test]
 #[ignore = "needs dbus-daemon"]
+fn ends_a_session_for_another_cem() {
+    let bus = Bus::start();
+    let (s, rm, events) = rm(&bus);
+    let mut cem = Cem::new(&bus);
+    rm.end("Offline").unwrap();
+    assert!(cem.call::<bool>("Connect", &("ol", 30)));
+    assert_eq!(event(&events), Event::Connected("ol".into()), "nothing to end before");
+    rm.end("Offline").unwrap();
+    assert_eq!(event(&events), Event::Disconnected(Reason::Ended));
+    assert_eq!(cem.signal(), ("Disconnect".into(), "ol".into(), "Offline".into()));
+    assert_eq!(rm.client_id(), None);
+    assert_eq!(s.get(PATH), text("Ready"));
+    assert!(cem.call::<bool>("Connect", &("dess", 30)));
+    assert_eq!(event(&events), Event::Connected("dess".into()));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
 fn an_old_keep_alive_watch_leaves_a_new_session() {
     let bus = Bus::start();
     let (_s, rm, events) = rm(&bus);

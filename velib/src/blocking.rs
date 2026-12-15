@@ -160,4 +160,8 @@ impl S2Rm {
     pub fn send(&self, message: &str) -> zbus::Result<()> {
         block_on(self.0.send(message))
     }
+
+    pub fn end(&self, reason: &str) -> zbus::Result<()> {
+        block_on(self.0.end(reason))
+    }
 }
