@@ -1,5 +1,6 @@
 //! An S2 resource manager (RM) for an EVSE, without I/O: S2 messages go in, and the messages to send and the power limit for the EVSE come
-//! out. A transport, such as WebSocket or Venus OS D-Bus, carries the messages; the caller applies the limit on the EVSE.
+//! out. A transport, such as WebSocket or Venus OS D-Bus, carries the messages; the caller applies the limit on the EVSE, and tells the RM
+//! whether the EVSE took it.
 //!
 //! It offers Operation Mode Based Control (OMBC): a standby mode, and charging modes whose power the CEM picks in a range; Power Envelope
 //! Based Control (PEBC): an upper limit on its power over time; and Fill Rate Based Control (FRBC), while the car tells its goal: the same
@@ -218,7 +219,7 @@ impl ResourceManager {
         if !self.session.as_ref().is_some_and(|s| s.details_sent) {
             return out;
         }
-        out.extend(self.retype(types));
+        out.extend(self.retype(types, now));
         if self.modes_active() || constraints_changed {
             out.extend(self.description(now));
         }
@@ -242,6 +243,19 @@ impl ResourceManager {
             message_id: Id::generate(),
             values,
         })]
+    }
+
+    /// The EVSE took the limit (`ok`), or couldn't, such as when it refused it or is offline: SUCCEEDED or ABORTED for the OMBC and FRBC
+    /// instructions executed since the last call, so that the CEM doesn't rely on a limit the EVSE doesn't apply. The limit that went out is
+    /// the latest, so it settles them all.
+    pub fn executed(&mut self, ok: bool, now: DateTime<Utc>) -> Vec<Message> {
+        let status = if ok {
+            InstructionStatus::Succeeded
+        } else {
+            InstructionStatus::Aborted
+        };
+        let executed = self.ombc.executed().into_iter();
+        executed.map(|id| instruction_status(id, status, now)).collect()
     }
 
     /// Executes the scheduled instructions that are due; call it every second or so.
@@ -269,7 +283,7 @@ impl ResourceManager {
         let changed = self.frbc.store(storage, now);
         let mut out = Vec::new();
         if self.session.as_ref().is_some_and(|s| s.details_sent) {
-            out.extend(self.retype(types));
+            out.extend(self.retype(types, now));
         }
         if !self.frbc_active() {
             return out;
@@ -283,17 +297,20 @@ impl ResourceManager {
     }
 
     /// The details again where the control types on offer changed from `types`; the control ends where its type is no longer on offer.
-    fn retype(&mut self, types: Vec<ControlType>) -> Option<Message> {
+    fn retype(&mut self, types: Vec<ControlType>, now: DateTime<Utc>) -> Vec<Message> {
         let offered = self.control_types();
         if offered == types {
-            return None;
+            return Vec::new();
         }
+        let mut out = Vec::new();
         if self.control().is_some_and(|c| !offered.contains(c)) {
             self.session.as_mut().unwrap().control = None;
+            out = self.executed(false, now);
             self.ombc.clear();
             self.pebc.clear();
         }
-        Some(self.details())
+        out.push(self.details());
+        out
     }
 
     /// A message from the CEM: the reception status for it first, then any answers.
@@ -339,6 +356,7 @@ impl ResourceManager {
                 if !self.control_types().contains(&select.control_type) {
                     return invalid("control type not on offer");
                 }
+                answers.extend(self.executed(false, now));
                 match select.control_type {
                     ControlType::OperationModeBasedControl | ControlType::FillRateBasedControl => {
                         self.ombc.activate(self.power, self.measured_phases)
@@ -393,7 +411,7 @@ impl ResourceManager {
     fn instruct_modes(&mut self, instruction: s2energy::ombc::Instruction, now: DateTime<Utc>, answers: &mut Vec<Message>) {
         let id = instruction.id.clone();
         let status = self.ombc.instruct(instruction, now);
-        let executed = status == InstructionStatus::Succeeded;
+        let executed = status == InstructionStatus::Started;
         answers.push(instruction_status(id, status, now));
         if executed {
             answers.extend(self.mode_status(now));
@@ -632,7 +650,7 @@ mod tests {
         let (_, message) = instruction(charging, 0.0, now());
         let out = rm.receive(message, now());
         assert_eq!(types(&out), ["ReceptionStatus", "InstructionStatusUpdate", "OMBC.Status"]);
-        assert_eq!(status_of(&out), [InstructionStatus::Succeeded]);
+        assert_eq!(status_of(&out), [InstructionStatus::Started]);
         assert_eq!(rm.limit(now()), Some(1380.0), "6 A");
         rm.receive(instruction(charging, 1.0, now()).1, now());
         assert_eq!(rm.limit(now()), Some(7360.0), "32 A");
@@ -693,9 +711,48 @@ mod tests {
         assert!(rm.tick(now()).is_empty());
         assert_eq!(rm.limit(now()), Some(0.0));
         let out = rm.tick(later);
-        assert_eq!(status_of(&out), [InstructionStatus::Succeeded]);
+        assert_eq!(status_of(&out), [InstructionStatus::Started]);
         assert!(matches!(&out[0], Message::InstructionStatusUpdate(u) if u.instruction_id == id));
         assert_eq!(rm.limit(now()), Some(1380.0));
+        assert_eq!(status_of(&rm.executed(true, later)), [InstructionStatus::Succeeded]);
+    }
+
+    /// OMBC with two instructions executing, as before the EVSE answers
+    fn executing() -> ResourceManager {
+        let (mut rm, description) = connected("OPERATION_MODE_BASED_CONTROL", 0.0);
+        let charging = &description.unwrap().operation_modes[1].id;
+        for factor in [0.0, 1.0] {
+            rm.receive(instruction(charging, factor, now()).1, now());
+        }
+        rm
+    }
+
+    /// The EVSE's answer settles the instructions executed before it, and the end of the control aborts them, so that none stays STARTED.
+    #[test]
+    fn executed_instructions_settle_once() {
+        use InstructionStatus::{Aborted, Succeeded};
+        fn select_pebc(rm: &mut ResourceManager) -> Vec<Message> {
+            let select = json!({"message_type": "SelectControlType",
+                "control_type": "POWER_ENVELOPE_BASED_CONTROL"});
+            rm.receive(cem(select), now())
+        }
+        type Settle = fn(&mut ResourceManager) -> Vec<Message>;
+        let cases: [(&str, Settle, _); 4] = [
+            ("taken", |rm| rm.executed(true, now()), [Succeeded, Succeeded]),
+            ("not taken", |rm| rm.executed(false, now()), [Aborted, Aborted]),
+            ("OMBC withdrawn", |rm| rm.set_offer(None, now()), [Aborted, Aborted]),
+            ("PEBC selected", select_pebc, [Aborted, Aborted]),
+        ];
+        for (case, settle, statuses) in cases {
+            let mut rm = executing();
+            assert_eq!(status_of(&settle(&mut rm)), statuses, "{case}");
+            assert!(rm.executed(true, now()).is_empty(), "{case}: settled once");
+        }
+        for end in [ResourceManager::disconnect, ResourceManager::lose] {
+            let mut rm = executing();
+            end(&mut rm);
+            assert!(rm.executed(true, now()).is_empty(), "no CEM to tell");
+        }
     }
 
     #[test]
@@ -976,7 +1033,7 @@ mod tests {
         let rate = &charging.elements[0].fill_rate;
         assert_eq!((rate.start_of_range, rate.end_of_range), (1380.0 / 3.6e6, 7360.0 / 3.6e6));
         let out = rm.receive(frbc_instruction(&actuator.id, &charging.id, 0.0, now()), now());
-        assert_eq!(status_of(&out), [InstructionStatus::Succeeded]);
+        assert_eq!(status_of(&out), [InstructionStatus::Started]);
         assert_eq!(
             types(&out)[2..],
             ["FRBC.ActuatorStatus", "FRBC.TimerStatus", "FRBC.TimerStatus"],
@@ -1003,16 +1060,16 @@ mod tests {
         for (t, m, factor) in plan {
             let out = rm.receive(frbc_instruction(&actuator.id, mode(m), factor, at(t)), now());
             let accepted = if t == 0 {
-                InstructionStatus::Succeeded
+                InstructionStatus::Started
             } else {
                 InstructionStatus::Accepted
             };
             assert_eq!(status_of(&out), [accepted]);
         }
         assert_eq!(rm.limit(now()), Some(7360.0));
-        assert_eq!(status_of(&rm.tick(at(900))), [InstructionStatus::Succeeded]);
+        assert_eq!(status_of(&rm.tick(at(900))), [InstructionStatus::Started]);
         assert_eq!(rm.limit(at(900)), Some(1380.0));
-        assert_eq!(status_of(&rm.tick(at(1800))), [InstructionStatus::Succeeded]);
+        assert_eq!(status_of(&rm.tick(at(1800))), [InstructionStatus::Started]);
         assert_eq!(rm.limit(at(1800)), Some(0.0));
     }
 

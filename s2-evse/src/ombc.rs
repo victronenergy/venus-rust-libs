@@ -35,6 +35,8 @@ pub(crate) struct Ombc {
     factor: f64,
     /// Accepted instructions that wait for their execution time
     scheduled: Vec<Instruction>,
+    /// Executed instructions whose limit the EVSE hasn't taken yet
+    executing: Vec<Id>,
     /// The timers that changes of mode started, with their end
     timers: Vec<(Id, DateTime<Utc>)>,
 }
@@ -49,6 +51,7 @@ impl Ombc {
             mode: None,
             factor: 1.0,
             scheduled: Vec::new(),
+            executing: Vec::new(),
             timers: Vec::new(),
         }
     }
@@ -78,9 +81,10 @@ impl Ombc {
         self.run(mode, power);
     }
 
-    /// Drops the scheduled instructions, as the control ends.
+    /// Drops the scheduled and the executing instructions, as the control ends.
     pub fn clear(&mut self) {
         self.scheduled.clear();
+        self.executing.clear();
     }
 
     pub fn power(&self) -> f64 {
@@ -175,7 +179,8 @@ impl Ombc {
             return InstructionStatus::Accepted;
         }
         self.go(mode, instruction.operation_mode_factor, now);
-        InstructionStatus::Succeeded
+        self.executing.push(instruction.id);
+        InstructionStatus::Started
     }
 
     /// Executes the scheduled instructions that are due; their ids and outcomes.
@@ -189,9 +194,15 @@ impl Ombc {
             .map(|i| {
                 let mode = self.mode_of(&i.operation_mode_id).expect("dropped once gone");
                 self.go(mode, i.operation_mode_factor, now);
-                (i.id, InstructionStatus::Succeeded)
+                self.executing.push(i.id.clone());
+                (i.id, InstructionStatus::Started)
             })
             .collect()
+    }
+
+    /// Ends the executing instructions, as the EVSE took their limit or couldn't; their ids.
+    pub fn executed(&mut self) -> Vec<Id> {
+        std::mem::take(&mut self.executing)
     }
 
     /// Drops a scheduled instruction; false where none has the id.
