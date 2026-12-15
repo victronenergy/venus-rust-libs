@@ -247,15 +247,22 @@ impl ResourceManager {
 
     /// The EVSE took the limit (`ok`), or couldn't, such as when it refused it or is offline: SUCCEEDED or ABORTED for the OMBC and FRBC
     /// instructions executed since the last call, so that the CEM doesn't rely on a limit the EVSE doesn't apply. The limit that went out is
-    /// the latest, so it settles them all.
+    /// the latest, so it settles them all. The CEMs on a GX go by the OMBC or FRBC status alone, so it changes only once the EVSE took the
+    /// limit.
     pub fn executed(&mut self, ok: bool, now: DateTime<Utc>) -> Vec<Message> {
         let status = if ok {
             InstructionStatus::Succeeded
         } else {
             InstructionStatus::Aborted
         };
-        let executed = self.ombc.executed().into_iter();
-        executed.map(|id| instruction_status(id, status, now)).collect()
+        let (executed, changed) = self.ombc.executed(ok);
+        let mut out = if changed && self.modes_active() {
+            self.mode_status(now)
+        } else {
+            Vec::new()
+        };
+        out.extend(executed.into_iter().map(|id| instruction_status(id, status, now)));
+        out
     }
 
     /// Executes the scheduled instructions that are due; call it every second or so.
@@ -269,11 +276,7 @@ impl ResourceManager {
             return Vec::new();
         }
         let done = self.ombc.due(now);
-        let mut out: Vec<Message> = done.into_iter().map(|(id, status)| instruction_status(id, status, now)).collect();
-        if !out.is_empty() {
-            out.extend(self.mode_status(now));
-        }
-        out
+        done.into_iter().map(|(id, status)| instruction_status(id, status, now)).collect()
     }
 
     /// Tells the RM about the car's battery; the CEM learns when FRBC comes or goes with the car's goal, and of a change while it steers
@@ -411,11 +414,7 @@ impl ResourceManager {
     fn instruct_modes(&mut self, instruction: s2energy::ombc::Instruction, now: DateTime<Utc>, answers: &mut Vec<Message>) {
         let id = instruction.id.clone();
         let status = self.ombc.instruct(instruction, now);
-        let executed = status == InstructionStatus::Started;
         answers.push(instruction_status(id, status, now));
-        if executed {
-            answers.extend(self.mode_status(now));
-        }
     }
 
     /// The mode that runs: OMBC's status, or FRBC's actuator status and the timers that run.
@@ -649,11 +648,24 @@ mod tests {
         assert_eq!(rm.limit(now()), Some(0.0));
         let (_, message) = instruction(charging, 0.0, now());
         let out = rm.receive(message, now());
-        assert_eq!(types(&out), ["ReceptionStatus", "InstructionStatusUpdate", "OMBC.Status"]);
+        assert_eq!(types(&out), ["ReceptionStatus", "InstructionStatusUpdate"]);
         assert_eq!(status_of(&out), [InstructionStatus::Started]);
         assert_eq!(rm.limit(now()), Some(1380.0), "6 A");
+        let out = rm.executed(true, now());
+        assert_eq!(
+            types(&out),
+            ["OMBC.Status", "InstructionStatusUpdate"],
+            "the status once the EVSE took it"
+        );
+        assert!(matches!(&out[0], Message::OmbcStatus(s) if &s.active_operation_mode_id == charging));
         rm.receive(instruction(charging, 1.0, now()).1, now());
         assert_eq!(rm.limit(now()), Some(7360.0), "32 A");
+        assert_eq!(
+            types(&rm.executed(false, now())),
+            ["InstructionStatusUpdate"],
+            "no status where it didn't"
+        );
+        assert_eq!(types(&rm.executed(true, now())), ["OMBC.Status"], "where it took it later");
         let out = rm.receive(instruction(charging, 1.5, now()).1, now());
         assert_eq!(status_of(&out), [InstructionStatus::Rejected]);
         rm.receive(instruction(standby, 1.0, now()).1, now());
@@ -711,10 +723,13 @@ mod tests {
         assert!(rm.tick(now()).is_empty());
         assert_eq!(rm.limit(now()), Some(0.0));
         let out = rm.tick(later);
+        assert_eq!(types(&out), ["InstructionStatusUpdate"], "no status before the EVSE took it");
         assert_eq!(status_of(&out), [InstructionStatus::Started]);
         assert!(matches!(&out[0], Message::InstructionStatusUpdate(u) if u.instruction_id == id));
         assert_eq!(rm.limit(now()), Some(1380.0));
-        assert_eq!(status_of(&rm.executed(true, later)), [InstructionStatus::Succeeded]);
+        let out = rm.executed(true, later);
+        assert_eq!(types(&out), ["OMBC.Status", "InstructionStatusUpdate"]);
+        assert_eq!(status_of(&out), [InstructionStatus::Succeeded]);
     }
 
     /// OMBC with two instructions executing, as before the EVSE answers
@@ -746,7 +761,7 @@ mod tests {
         for (case, settle, statuses) in cases {
             let mut rm = executing();
             assert_eq!(status_of(&settle(&mut rm)), statuses, "{case}");
-            assert!(rm.executed(true, now()).is_empty(), "{case}: settled once");
+            assert!(status_of(&rm.executed(true, now())).is_empty(), "{case}: settled once");
         }
         for end in [ResourceManager::disconnect, ResourceManager::lose] {
             let mut rm = executing();
@@ -782,6 +797,12 @@ mod tests {
         };
         assert_eq!(d.operation_modes[1].id, charging);
         assert_eq!(rm.limit(now()), Some(1380.0));
+        rm.executed(false, now());
+        let out = rm.set_offer(Some(Offer::OnePhase((1380.0, 7360.0))), now());
+        assert!(
+            matches!(&out[1], Message::OmbcStatus(s) if s.active_operation_mode_id != charging),
+            "standby, as the EVSE refused"
+        );
     }
 
     #[test]
@@ -1034,12 +1055,13 @@ mod tests {
         assert_eq!((rate.start_of_range, rate.end_of_range), (1380.0 / 3.6e6, 7360.0 / 3.6e6));
         let out = rm.receive(frbc_instruction(&actuator.id, &charging.id, 0.0, now()), now());
         assert_eq!(status_of(&out), [InstructionStatus::Started]);
+        let out = rm.executed(true, now());
         assert_eq!(
-            types(&out)[2..],
+            types(&out)[..3],
             ["FRBC.ActuatorStatus", "FRBC.TimerStatus", "FRBC.TimerStatus"],
             "Off and Step hysteresis"
         );
-        let Message::FrbcActuatorStatus(a) = &out[2] else { unreachable!() };
+        let Message::FrbcActuatorStatus(a) = &out[0] else { unreachable!() };
         assert_eq!(a.active_operation_mode_id, charging.id);
         assert_eq!(rm.limit(now()), Some(1380.0));
         assert!(rm.steering());

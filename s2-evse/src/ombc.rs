@@ -33,6 +33,8 @@ pub(crate) struct Ombc {
     mode: Option<u8>,
     /// Where the power lies in the charging mode's range: 0 at its start, 1 at its end
     factor: f64,
+    /// The mode and factor that the EVSE took last, which the status reports
+    taken: (Option<u8>, f64),
     /// Accepted instructions that wait for their execution time
     scheduled: Vec<Instruction>,
     /// Executed instructions whose limit the EVSE hasn't taken yet
@@ -50,20 +52,19 @@ impl Ombc {
             modes: Vec::new(),
             mode: None,
             factor: 1.0,
+            taken: (None, 1.0),
             scheduled: Vec::new(),
             executing: Vec::new(),
             timers: Vec::new(),
         }
     }
 
-    /// Makes the charging modes for the offer, and keeps the mode and the power as near as they allow. The scheduled instructions for a
-    /// mode that is gone are dropped; their ids.
+    /// Makes the charging modes for the offer, and keeps the mode and the power as near as they allow, also those the EVSE took. The
+    /// scheduled instructions for a mode that is gone are dropped; their ids.
     pub fn offer(&mut self, offer: Offer) -> Vec<Id> {
-        let power = self.power();
+        let powers = [(self.mode, self.factor), self.taken].map(|run| (run, self.power_of(run)));
         self.modes = offer.modes();
-        if self.mode.is_some() {
-            self.run(self.nearest(power, self.mode), power);
-        }
+        [(self.mode, self.factor), self.taken] = powers.map(|(run, power)| self.refit(run, power));
         let (kept, dropped) = std::mem::take(&mut self.scheduled)
             .into_iter()
             .partition(|i| self.mode_of(&i.operation_mode_id).is_some());
@@ -79,6 +80,7 @@ impl Ombc {
         let least = (self.modes.iter()).map(|(_, (start, _))| *start).fold(f64::INFINITY, f64::min);
         let mode = self.nearest(power, phases).filter(|_| power > (least / 2.0).max(IDLE));
         self.run(mode, power);
+        self.taken = (self.mode, self.factor);
     }
 
     /// Drops the scheduled and the executing instructions, as the control ends.
@@ -88,7 +90,11 @@ impl Ombc {
     }
 
     pub fn power(&self) -> f64 {
-        self.range().map_or(0.0, |(start, end)| start + self.factor * (end - start))
+        self.power_of((self.mode, self.factor))
+    }
+
+    fn power_of(&self, (mode, factor): (Option<u8>, f64)) -> f64 {
+        self.range(mode).map_or(0.0, |(start, end)| start + factor * (end - start))
     }
 
     /// The phases of the charging mode; None in standby and where the offer has one mode
@@ -154,10 +160,11 @@ impl Ombc {
     }
 
     pub fn status(&self) -> Status {
+        let (mode, factor) = self.taken;
         Status {
-            active_operation_mode_id: self.ids[label(self.mode)].clone(),
+            active_operation_mode_id: self.ids[label(mode)].clone(),
             message_id: Id::generate(),
-            operation_mode_factor: self.factor,
+            operation_mode_factor: factor,
             previous_operation_mode_id: None,
             transition_timestamp: None,
         }
@@ -200,9 +207,12 @@ impl Ombc {
             .collect()
     }
 
-    /// Ends the executing instructions, as the EVSE took their limit or couldn't; their ids.
-    pub fn executed(&mut self) -> Vec<Id> {
-        std::mem::take(&mut self.executing)
+    /// Ends the executing instructions, as the EVSE took the limit of the mode that runs (`ok`) or couldn't; their ids, and whether the
+    /// status changed.
+    pub fn executed(&mut self, ok: bool) -> (Vec<Id>, bool) {
+        let running = (self.mode, self.factor);
+        let changed = ok && std::mem::replace(&mut self.taken, running) != running;
+        (std::mem::take(&mut self.executing), changed)
     }
 
     /// Drops a scheduled instruction; false where none has the id.
@@ -212,9 +222,9 @@ impl Ombc {
         self.scheduled.len() < before
     }
 
-    /// The power range of the charging mode; None in standby
-    fn range(&self) -> Option<(f64, f64)> {
-        let mode = self.mode?;
+    /// The power range of a charging mode; None in standby
+    fn range(&self, mode: Option<u8>) -> Option<(f64, f64)> {
+        let mode = mode?;
         self.modes.iter().find(|(phases, _)| *phases == mode).map(|(_, range)| *range)
     }
 
@@ -230,7 +240,16 @@ impl Ombc {
     /// Runs `mode` at the factor for `power`.
     fn run(&mut self, mode: Option<u8>, power: f64) {
         self.mode = mode;
-        self.factor = self.range().map_or(1.0, |range| factor(power, range));
+        self.factor = self.range(mode).map_or(1.0, |range| factor(power, range));
+    }
+
+    /// The charging mode nearest to `power`, on the phases of `mode` where it can, and the factor for it; standby stays.
+    fn refit(&self, (mode, factor): (Option<u8>, f64), power: f64) -> (Option<u8>, f64) {
+        if mode.is_none() {
+            return (mode, factor);
+        }
+        let mode = self.nearest(power, mode);
+        (mode, self.range(mode).map_or(1.0, |range| self::factor(power, range)))
     }
 
     /// Runs `mode` at `factor`, and starts the timers of the transition there.
@@ -338,6 +357,7 @@ mod tests {
         ] {
             ombc.go(mode, factor, Utc::now());
             assert_eq!(ombc.power(), power, "{mode:?} {factor}");
+            assert!(ombc.executed(true).1, "{mode:?} {factor}");
             assert_eq!(ombc.status().operation_mode_factor, factor);
         }
     }
