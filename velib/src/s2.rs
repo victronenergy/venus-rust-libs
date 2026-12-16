@@ -20,6 +20,9 @@ pub const S2: &str = "com.victronenergy.S2";
 /// The path of an RM's interface on its service, where a CEM looks for it. [`Rm`] takes any path.
 pub const RM_PATH: &str = "/S2/0/Rm";
 
+/// What the name of every Venus OS service starts with; the service's type follows.
+const PREFIX: &str = "com.victronenergy.";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     Connected(String),
@@ -248,15 +251,18 @@ pub struct Cem {
 /// Builds a [`Cem`].
 pub struct CemBuilder {
     client_id: String,
+    service_types: Vec<String>,
     keep_alive: Duration,
     retry: Duration,
 }
 
 impl Cem {
-    /// A CEM that connects as `client_id`, with a keep-alive each 15 s, as Opportunity Loads, and a retry each 30 s.
-    pub fn builder(client_id: &str) -> CemBuilder {
+    /// A CEM that connects as `client_id` to the services of `service_types`, such as "evcharger" for com.victronenergy.evcharger and
+    /// com.victronenergy.evcharger.x. It has a keep-alive each 15 s, as Opportunity Loads, and a retry each 30 s.
+    pub fn builder(client_id: &str, service_types: &[&str]) -> CemBuilder {
         CemBuilder {
             client_id: client_id.to_string(),
+            service_types: service_types.iter().map(|t| t.to_string()).collect(),
             keep_alive: Duration::from_secs(15),
             retry: Duration::from_secs(30),
         }
@@ -269,6 +275,13 @@ impl Cem {
 }
 
 impl CemBuilder {
+    /// Whether the CEM looks at `service`.
+    fn takes(&self, service: &str) -> bool {
+        let service_type = service.strip_prefix(PREFIX).and_then(|rest| rest.split('.').next());
+        let is_type = |t: &String| Some(t.as_str()) == service_type;
+        self.service_types.iter().any(is_type)
+    }
+
     /// How often the CEM tells an RM that it is there, rounded down to whole seconds, at least 1; the RM ends the connection when it misses that.
     pub fn keep_alive(mut self, interval: Duration) -> Self {
         self.keep_alive = Duration::from_secs(interval.as_secs().clamp(1, i32::MAX as u64));
@@ -281,10 +294,12 @@ impl CemBuilder {
         self
     }
 
-    /// Connects to the RMs on the bus, the services under com.victronenergy. with [`RM_PATH`]: now, when a service comes on the bus, and
-    /// at each retry. `conn` needs a method timeout, as [`crate::system`] sets.
+    /// Connects to the RMs on the bus, the services of its types with [`RM_PATH`]: now, when a service comes on the bus, and
+    /// at each retry. The services of `conn` itself are not among them: a program is no CEM for its own RMs. `conn` needs a method
+    /// timeout, as [`crate::system`] sets.
     pub async fn start(self, conn: &Connection) -> zbus::Result<Cem> {
-        let mut services = Services::new(conn, "com.victronenergy.").await?;
+        let mut services = Services::new(conn, PREFIX).await?;
+        let own = conn.unique_name().map(|name| name.to_string());
         let (found, links) = async_channel::unbounded();
         let remote = conn.clone();
         let follow = async move {
@@ -292,7 +307,7 @@ impl CemBuilder {
             let mut tasks = HashMap::new();
             while let Some(change) = services.next().await {
                 match change {
-                    Change::Added { name, owner } => {
+                    Change::Added { name, owner } if self.takes(&name) && Some(&owner) != own.as_ref() => {
                         let service = Remote {
                             conn: remote.clone(),
                             client_id: self.client_id.clone(),
@@ -302,6 +317,7 @@ impl CemBuilder {
                         let follow = service.follow(self.keep_alive, self.retry, found.clone());
                         tasks.insert(name, remote.executor().spawn(follow, "velib S2 link"));
                     }
+                    Change::Added { .. } => {}
                     Change::Removed { name, .. } => drop(tasks.remove(&name)),
                 }
             }

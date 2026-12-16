@@ -12,6 +12,8 @@ use zbus::blocking::{Connection, MessageIterator};
 
 const RM: &str = "com.victronenergy.evcharger.test";
 const PATH: &str = "/S2/0/Rm";
+/// The service type of RM
+const TYPES: &[&str] = &["evcharger"];
 
 struct Cem {
     conn: Connection,
@@ -48,7 +50,11 @@ impl Cem {
 }
 
 fn rm(bus: &Bus) -> (Service, S2Rm, Receiver<Event>) {
-    let s = Service::new(&bus.connect(), RM).unwrap();
+    rm_on(&bus.connect(), RM)
+}
+
+fn rm_on(conn: &Connection, name: &str) -> (Service, S2Rm, Receiver<Event>) {
+    let s = Service::new(conn, name).unwrap();
     let (tx, events) = channel();
     let rm = S2Rm::new(&s, PATH, move |e| tx.send(e).unwrap()).unwrap();
     s.register().unwrap();
@@ -159,8 +165,11 @@ fn an_old_keep_alive_watch_leaves_a_new_session() {
 /// velib's CEM "dess" on its own connection, with a keep-alive each `keep_alive` seconds and a retry each second.
 fn cem(bus: &Bus, keep_alive: u64) -> s2::Cem {
     let (keep_alive, retry) = (Duration::from_secs(keep_alive), Duration::from_secs(1));
-    let builder = s2::Cem::builder("dess").keep_alive(keep_alive).retry(retry);
-    async_io::block_on(builder.start(bus.connect().inner())).unwrap()
+    start(s2::Cem::builder("dess", TYPES).keep_alive(keep_alive).retry(retry), &bus.connect())
+}
+
+fn start(builder: s2::CemBuilder, conn: &Connection) -> s2::Cem {
+    async_io::block_on(builder.start(conn.inner())).unwrap()
 }
 
 /// What `f` gives, or None when that takes more than `seconds`.
@@ -316,4 +325,27 @@ fn cem_ends_the_link_when_the_rm_refuses_the_keep_alive() {
     let cem = cem(&bus, 1);
     let link = link(&cem);
     assert_eq!(within(3, link.receive()), Some(Err(End::KeepAliveRefused)));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_with_its_service_types_only() {
+    let bus = Bus::start();
+    let (_acload, _rm, _events) = rm_on(&bus.connect(), "com.victronenergy.acload.test");
+    let (_evchargers, _rm2, _events2) = rm_on(&bus.connect(), "com.victronenergy.evchargers.test");
+    let cem = start(s2::Cem::builder("dess", TYPES), &bus.connect());
+    assert!(within(2, cem.next()).is_none());
+    let (_evcharger, _rm, _events) = rm(&bus);
+    assert_eq!(link(&cem).service(), RM);
+    assert!(within(2, cem.next()).is_none());
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_skips_the_rms_of_its_own_connection() {
+    let bus = Bus::start();
+    let conn = bus.connect();
+    let (_s, _rm, _events) = rm_on(&conn, RM);
+    let cem = start(s2::Cem::builder("dess", TYPES), &conn);
+    assert!(within(2, cem.next()).is_none());
 }
