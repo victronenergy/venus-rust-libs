@@ -125,7 +125,7 @@ fn apply(owners: &mut HashMap<String, String>, name: String, old: &str, new: &st
 
 /// The values a signal changes. velib_python sends ItemsChanged for the changes made in a `with service:` block, and PropertiesChanged on
 /// the item's path for any other change, as localsettings does for every change.
-fn changed(msg: &Message) -> Option<Items> {
+pub(crate) fn changed(msg: &Message) -> Option<Items> {
     let header = msg.header();
     let dict = match header.member()?.as_str() {
         "ItemsChanged" => msg.body().deserialize().ok()?,

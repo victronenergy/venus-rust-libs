@@ -336,7 +336,8 @@ fn cem_links_with_its_service_types_only() {
     let cem = start(s2::Cem::builder("dess", TYPES), &bus.connect());
     assert!(within(2, cem.next()).is_none());
     let (_evcharger, _rm, _events) = rm(&bus);
-    assert_eq!(link(&cem).service(), RM);
+    let link = link(&cem);
+    assert_eq!(link.service(), RM);
     assert!(within(2, cem.next()).is_none());
 }
 
@@ -348,4 +349,69 @@ fn cem_skips_the_rms_of_its_own_connection() {
     let (_s, _rm, _events) = rm_on(&conn, RM);
     let cem = start(s2::Cem::builder("dess", TYPES), &conn);
     assert!(within(2, cem.next()).is_none());
+}
+
+/// velib's CEM "dess" on its own connection, with a retry that no test waits for.
+/// A service without an RM yet
+fn service(bus: &Bus, name: &str) -> Service {
+    let s = Service::new(&bus.connect(), name).unwrap();
+    s.register().unwrap();
+    s
+}
+
+fn patient_cem(bus: &Bus) -> s2::Cem {
+    start(s2::Cem::builder("dess", TYPES).retry(Duration::from_secs(300)), &bus.connect())
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_at_once_with_an_rm_that_comes_after_its_service() {
+    let bus = Bus::start();
+    let s = service(&bus, RM);
+    let cem = patient_cem(&bus);
+    assert!(within(2, cem.next()).is_none());
+    let _rm = S2Rm::new(&s, PATH, |_| {}).unwrap();
+    link(&cem);
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_at_once_with_an_rm_that_comes_just_after_its_service() {
+    for delay in 0..10 {
+        let bus = Bus::start();
+        // Services without an RM, so that the CEM's task for the RM waits for its turn.
+        let _others: Vec<_> = (0..20)
+            .map(|k| service(&bus, &format!("com.victronenergy.evcharger.n{k}")))
+            .collect();
+        let cem = patient_cem(&bus);
+        let s = service(&bus, RM);
+        std::thread::sleep(Duration::from_millis(delay % 5));
+        let _rm = S2Rm::new(&s, PATH, |_| {}).unwrap();
+        assert!(within(3, cem.next()).is_some(), "after {delay} ms");
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_at_once_when_another_cem_lets_go() {
+    let bus = Bus::start();
+    let (_s, _rm, _events) = rm(&bus);
+    let other = Cem::new(&bus);
+    assert!(other.call::<bool>("Connect", &("ol", 30)));
+    let cem = patient_cem(&bus);
+    assert!(within(2, cem.next()).is_none());
+    other.call::<()>("Disconnect", &("ol",));
+    link(&cem);
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_waits_for_the_retry_after_a_link_it_dropped() {
+    let bus = Bus::start();
+    let (_s, _rm, events) = rm(&bus);
+    let cem = patient_cem(&bus);
+    drop(link(&cem));
+    event(&events);
+    let later: Vec<_> = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(3)).ok()).collect();
+    assert!(!later.contains(&Event::Connected("dess".into())), "{later:?}");
 }

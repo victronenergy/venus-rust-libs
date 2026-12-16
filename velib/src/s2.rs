@@ -2,8 +2,8 @@
 //! CEM at a time connects, sends and receives messages and keeps the connection alive. The messages are S2's JSON, passed through as they are.
 //! [`Rm`] is the RM end, [`Cem`] the CEM end. See <https://github.com/victronenergy/venus/wiki/Venus-OS-D%E2%80%90Bus-S2-Interface>.
 
-use crate::Service;
-use crate::client::{Change, Services};
+use crate::client::{Change, Services, changed};
+use crate::{BUS_ITEM, Items, Service};
 use async_channel::{Receiver, Sender};
 use async_io::Timer;
 use futures_lite::{FutureExt, StreamExt};
@@ -80,11 +80,12 @@ impl Rm {
             service: service.clone(),
             path: path.to_string(),
         };
-        service.set(path, "Ready").await?;
         let server = service.conn().object_server();
         if !server.at(path, Interface(session.clone())).await? {
             return Err(zbus::Error::Failure(format!("{path} serves S2 already")));
         }
+        // After the interface: a CEM tries the RM as soon as it sees the item.
+        service.set(path, "Ready").await?;
         Ok(Rm(session))
     }
 
@@ -288,15 +289,16 @@ impl CemBuilder {
         self
     }
 
-    /// How often the CEM tries the services it has no link with, also after a link ended.
+    /// How often the CEM tries the services it has no link with, also after a link ended. After an attempt that failed, it also tries
+    /// as soon as the item at [`RM_PATH`] changes, so there the retry is for the RMs that don't tell.
     pub fn retry(mut self, interval: Duration) -> Self {
         self.retry = interval;
         self
     }
 
-    /// Connects to the RMs on the bus, the services of its types with [`RM_PATH`]: now, when a service comes on the bus, and
-    /// at each retry. The services of `conn` itself are not among them: a program is no CEM for its own RMs. `conn` needs a method
-    /// timeout, as [`crate::system`] sets.
+    /// Connects to the RMs on the bus, the services of its types with [`RM_PATH`]: now, when a service comes on the bus, when its item
+    /// at [`RM_PATH`] changes, and at each retry. The services of `conn` itself are not among them: a program is no CEM for its
+    /// own RMs. `conn` needs a method timeout, as [`crate::system`] sets.
     pub async fn start(self, conn: &Connection) -> zbus::Result<Cem> {
         let mut services = Services::new(conn, PREFIX).await?;
         let own = conn.unique_name().map(|name| name.to_string());
@@ -348,15 +350,65 @@ impl Remote {
         reply.body().deserialize()
     }
 
-    /// Links with the service for as long as its task runs. A next attempt comes only after the link of the one before ended, so it
-    /// never connects to an RM it has a link with.
-    async fn follow(self, keep_alive: Duration, retry: Duration, found: Sender<Link>) {
-        loop {
-            if let Err(e) = self.link(keep_alive, &found).await {
-                log::debug!("{}: no S2 link: {e}", self.service);
+    /// A rule for the service's signals of `interface`.
+    fn signal_rule(&self, interface: &'static str) -> zbus::Result<zbus::match_rule::Builder<'_>> {
+        MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .sender(self.owner.as_str())?
+            .interface(interface)
+    }
+
+    /// Tells `rm_changed` when the RM's item changed. It holds one change, so that the changes during an attempt bring one more
+    /// attempt, however many they were.
+    async fn watch(mut signals: MessageStream, rm_changed: &Sender<()>) {
+        let rm_item = |items: Items| items.contains_key(RM_PATH);
+        while let Some(signal) = signals.next().await {
+            if signal.ok().as_ref().and_then(changed).is_some_and(rm_item) {
+                let _ = rm_changed.try_send(());
             }
-            Timer::after(retry).await;
         }
+    }
+
+    /// Links with the service for as long as its task runs. A next attempt comes only after the link of the one before ended, so it
+    /// never connects to an RM it has a link with. It comes at the retry, or after a failed attempt at once when the RM's item
+    /// changed: an RM that came after its service, or that another CEM let go.
+    async fn follow(self, keep_alive: Duration, retry: Duration, found: Sender<Link>) {
+        let (rm_changed, rm_changes) = async_channel::bounded(1);
+        // Followed before the first attempt, so that no change after its calls is lost.
+        let item_signals = match self.signal_rule(BUS_ITEM) {
+            Ok(rule) => MessageStream::for_match_rule(rule.build(), &self.conn, None).await,
+            Err(e) => Err(e),
+        };
+        // Runs all the time, also during a link: zbus stops reading the bus once the queue of a stream that nobody reads is full.
+        let watch = async {
+            match item_signals {
+                Ok(signals) => Self::watch(signals, &rm_changed).await,
+                Err(e) => log::debug!("{}: {RM_PATH} is not watched: {e}", self.service),
+            }
+            std::future::pending().await
+        };
+        let attempts = async {
+            loop {
+                while rm_changes.try_recv().is_ok() {}
+                let linked = self.link(keep_alive, &found).await;
+                if let Err(e) = &linked {
+                    log::debug!("{}: no S2 link: {e}", self.service);
+                }
+                let due = async {
+                    Timer::after(retry).await;
+                };
+                // Not after a link: the item changed with it, and a link that the program dropped, such as one whose handshake
+                // failed, would be taken again at once.
+                let changed = async {
+                    match linked {
+                        Ok(()) => std::future::pending().await,
+                        Err(_) => drop(rm_changes.recv().await),
+                    }
+                };
+                due.or(changed).await;
+            }
+        };
+        watch.or(attempts).await
     }
 
     /// Connects to the service's RM, hands the link to `found` and keeps it alive until it ends. An error where it gets no link.
@@ -369,13 +421,7 @@ impl Remote {
         // The RM answers with a Disconnect signal where it has none, so the signals are followed only after it.
         self.call::<()>("Disconnect", &(&self.client_id,)).await?;
         // Followed before Connect, so that no early message is lost. The bus passes only the signals for this CEM.
-        let rule = MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .sender(self.owner.as_str())?
-            .path(RM_PATH)?
-            .interface(S2)?
-            .add_arg(self.client_id.as_str())?
-            .build();
+        let rule = self.signal_rule(S2)?.path(RM_PATH)?.add_arg(self.client_id.as_str())?.build();
         let mut signals = MessageStream::for_match_rule(rule, &self.conn, None).await?;
         if !self
             .call::<bool>("Connect", &(&self.client_id, keep_alive.as_secs() as i32))
