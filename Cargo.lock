@@ -1109,6 +1109,7 @@ dependencies = [
 name = "velib"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "async-io",
  "async-lock",
  "blocking",

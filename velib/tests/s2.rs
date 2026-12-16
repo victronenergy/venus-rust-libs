@@ -1,11 +1,12 @@
-//! velib's S2 transport on a private bus, with a CEM that calls it as Opportunity Loads does.
+//! velib's S2 transport on a private bus: its RM end with a CEM that calls it as Opportunity Loads does, and its CEM end with its RM end.
 mod common;
 
 use common::{Bus, eventually, eventually_for};
+use futures_lite::FutureExt;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 use velib::blocking::{S2Rm, Service};
-use velib::s2::{Event, Reason, S2};
+use velib::s2::{self, End, Event, Link, Reason, S2};
 use zbus::MatchRule;
 use zbus::blocking::{Connection, MessageIterator};
 
@@ -153,4 +154,166 @@ fn an_old_keep_alive_watch_leaves_a_new_session() {
     std::thread::sleep(Duration::from_secs(4));
     assert!(events.try_recv().is_err(), "no other event");
     assert_eq!(rm.client_id().as_deref(), Some("ol"));
+}
+
+/// velib's CEM "dess" on its own connection, with a keep-alive each `keep_alive` seconds and a retry each second.
+fn cem(bus: &Bus, keep_alive: u64) -> s2::Cem {
+    let (keep_alive, retry) = (Duration::from_secs(keep_alive), Duration::from_secs(1));
+    let builder = s2::Cem::builder("dess").keep_alive(keep_alive).retry(retry);
+    async_io::block_on(builder.start(bus.connect().inner())).unwrap()
+}
+
+/// What `f` gives, or None when that takes more than `seconds`.
+fn within<T>(seconds: u64, f: impl Future<Output = T>) -> Option<T> {
+    let late = async {
+        async_io::Timer::after(Duration::from_secs(seconds)).await;
+        None
+    };
+    async_io::block_on(async { Some(f.await) }.or(late))
+}
+
+fn link(cem: &s2::Cem) -> Link {
+    within(5, cem.next()).flatten().expect("a link")
+}
+
+/// The futures are Send, for a caller that spawns them on tokio.
+#[allow(dead_code)]
+fn futures_are_send(builder: s2::CemBuilder, conn: &zbus::Connection, cem: &s2::Cem, link: Link) {
+    fn send(_: impl Send) {}
+    send(builder.start(conn));
+    send(cem.next());
+    send(link.send(""));
+    send(link.receive());
+    send(link.disconnect());
+}
+
+fn quiet(events: &Receiver<Event>, seconds: u64) -> bool {
+    events.recv_timeout(Duration::from_secs(seconds)).is_err()
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_and_keeps_the_link() {
+    let bus = Bus::start();
+    let (_s, rm, events) = rm(&bus);
+    let cem = cem(&bus, 1);
+    let link = link(&cem);
+    assert_eq!(link.service(), RM);
+    assert_eq!(event(&events), Event::Connected("dess".into()));
+    async_io::block_on(link.send("{\"a\":1}")).unwrap();
+    assert_eq!(event(&events), Event::Message("{\"a\":1}".into()));
+    rm.send("{\"b\":2}").unwrap();
+    assert_eq!(within(5, link.receive()), Some(Ok("{\"b\":2}".into())));
+    assert!(quiet(&events, 4), "keeps it alive, and connects once");
+    async_io::block_on(link.disconnect()).unwrap();
+    assert_eq!(event(&events), Event::Disconnected(Reason::Left));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_with_an_rm_that_comes_after_its_service() {
+    let bus = Bus::start();
+    let s = Service::new(&bus.connect(), RM).unwrap();
+    s.register().unwrap();
+    let cem = cem(&bus, 30);
+    assert!(within(2, cem.next()).is_none());
+    let _rm = S2Rm::new(&s, PATH, |_| {}).unwrap();
+    link(&cem);
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_again_after_the_rm_ended_the_link() {
+    let bus = Bus::start();
+    let (_s, rm, events) = rm(&bus);
+    let cem = cem(&bus, 30);
+    let old = link(&cem);
+    event(&events);
+    rm.end("Offline").unwrap();
+    assert_eq!(event(&events), Event::Disconnected(Reason::Ended));
+    let ended = Some(Err(End::Disconnected("Offline".into())));
+    assert_eq!(within(5, old.receive()), ended);
+    assert_eq!(within(5, old.receive()), ended, "again");
+    let _new = link(&cem);
+    assert_eq!(event(&events), Event::Connected("dess".into()));
+    assert!(async_io::block_on(old.send("{}")).is_err());
+    async_io::block_on(old.disconnect()).unwrap();
+    assert!(quiet(&events, 1), "the old link leaves the new session");
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_once_another_cem_lets_go() {
+    let bus = Bus::start();
+    let (_s, rm, events) = rm(&bus);
+    let other = Cem::new(&bus);
+    assert!(other.call::<bool>("Connect", &("ol", 30)));
+    event(&events);
+    let cem = cem(&bus, 30);
+    assert!(within(3, cem.next()).is_none());
+    assert_eq!(rm.client_id().as_deref(), Some("ol"));
+    other.call::<()>("Disconnect", &("ol",));
+    assert_eq!(event(&events), Event::Disconnected(Reason::Left));
+    link(&cem);
+    assert_eq!(event(&events), Event::Connected("dess".into()));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_ends_the_link_when_the_rm_leaves_the_bus() {
+    let bus = Bus::start();
+    let conn = bus.connect();
+    let s = Service::new(&conn, RM).unwrap();
+    let _rm = S2Rm::new(&s, PATH, |_| {}).unwrap();
+    s.register().unwrap();
+    let cem = cem(&bus, 30);
+    let link = link(&cem);
+    conn.release_name(RM).unwrap();
+    assert!(matches!(within(2, link.receive()), Some(Err(End::Failed(_)))));
+    assert!(within(2, cem.next()).is_none());
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_links_again_after_its_link_is_dropped() {
+    let bus = Bus::start();
+    let (_s, _rm, events) = rm(&bus);
+    let cem = cem(&bus, 30);
+    drop(link(&cem));
+    event(&events);
+    link(&cem);
+    assert_eq!(event(&events), Event::Disconnected(Reason::Left), "ends the session it left");
+    assert_eq!(event(&events), Event::Connected("dess".into()));
+}
+
+/// An RM that lost its CEM without a Disconnect signal.
+struct Forgetful;
+
+#[zbus::interface(name = "com.victronenergy.S2")]
+impl Forgetful {
+    fn discover(&self) -> bool {
+        true
+    }
+
+    fn connect(&self, _client_id: &str, _keep_alive_interval: i32) -> bool {
+        true
+    }
+
+    fn disconnect(&self, _client_id: &str) {}
+
+    fn keep_alive(&self, _client_id: &str) -> bool {
+        false
+    }
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_ends_the_link_when_the_rm_refuses_the_keep_alive() {
+    let bus = Bus::start();
+    let conn = bus.connect();
+    conn.object_server().at(PATH, Forgetful).unwrap();
+    conn.request_name(RM).unwrap();
+    let cem = cem(&bus, 1);
+    let link = link(&cem);
+    assert_eq!(within(3, link.receive()), Some(Err(End::KeepAliveRefused)));
 }

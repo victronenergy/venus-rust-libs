@@ -15,6 +15,7 @@ tokio = ["zbus/tokio"]
 blocking-api = ["zbus/blocking-api", "dep:blocking"]
 
 [dependencies]
+async-channel = "2"
 async-io = "2"
 async-lock = "3"
 blocking = { version = "1", optional = true }
