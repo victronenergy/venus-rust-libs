@@ -245,8 +245,8 @@ impl Interface {
 /// The CEM end of the transport: links with every RM on the bus, and again after a link ended.
 pub struct Cem {
     links: Receiver<Link>,
-    /// Follows the services until the CEM is dropped.
-    _task: Task<()>,
+    /// Follows the services until the CEM is closed or dropped.
+    task: Task<()>,
 }
 
 /// Builds a [`Cem`].
@@ -272,6 +272,13 @@ impl Cem {
     /// The next RM that took the connection; None once the CEM no longer follows the bus, as when its D-Bus connection closed.
     pub async fn next(&self) -> Option<Link> {
         self.links.recv().await.ok()
+    }
+
+    /// Stops following the bus and sends Disconnect to each RM it has a link with, so that the RM is free for another CEM at once
+    /// instead of after a missed keep-alive. Returns once those calls are done. For a program that stops, such as on SIGTERM.
+    pub async fn close(self) {
+        self.links.close();
+        let _ = self.task.await;
     }
 }
 
@@ -307,7 +314,11 @@ impl CemBuilder {
         let follow = async move {
             // A task per service: no service waits for another, and a service that leaves the bus takes its link along.
             let mut tasks = HashMap::new();
-            while let Some(change) = services.next().await {
+            let closed = async || {
+                found.closed().await;
+                None
+            };
+            while let Some(change) = services.next().or(closed()).await {
                 match change {
                     Change::Added { name, owner } if self.takes(&name) && Some(&owner) != own.as_ref() => {
                         let service = Remote {
@@ -323,10 +334,15 @@ impl CemBuilder {
                     Change::Removed { name, .. } => drop(tasks.remove(&name)),
                 }
             }
+            // Closed here where the bus is gone. The services' tasks end on it, each after the Disconnect for its link.
+            found.close();
+            for task in tasks.into_values() {
+                let _ = task.await;
+            }
         };
         Ok(Cem {
             links,
-            _task: conn.executor().spawn(follow, "velib S2 CEM"),
+            task: conn.executor().spawn(follow, "velib S2 CEM"),
         })
     }
 }
@@ -388,7 +404,7 @@ impl Remote {
             std::future::pending().await
         };
         let attempts = async {
-            loop {
+            while !found.is_closed() {
                 while rm_changes.try_recv().is_ok() {}
                 let linked = self.link(keep_alive, &found).await;
                 if let Err(e) = &linked {
@@ -405,7 +421,7 @@ impl Remote {
                         Err(_) => drop(rm_changes.recv().await),
                     }
                 };
-                due.or(changed).await;
+                due.or(changed).or(found.closed()).await;
             }
         };
         watch.or(attempts).await
@@ -416,13 +432,17 @@ impl Remote {
         if !self.call::<bool>("Discover", &()).await? {
             return Err(zbus::Error::Failure("no RM, or not ready".into()));
         }
-        // The RM may still have a session of this CEM: of a link that was dropped, of a Connect whose reply was late, or of this
-        // program before a restart. A Connect would continue that session at an aiovelib RM, where the RM's first messages are gone.
+        // The RM may still have a session of this CEM: of a Connect whose reply was late, or of this program before a restart. A
+        // Connect would continue that session at an aiovelib RM, where the RM's first messages are gone.
         // The RM answers with a Disconnect signal where it has none, so the signals are followed only after it.
         self.call::<()>("Disconnect", &(&self.client_id,)).await?;
         // Followed before Connect, so that no early message is lost. The bus passes only the signals for this CEM.
         let rule = self.signal_rule(S2)?.path(RM_PATH)?.add_arg(self.client_id.as_str())?.build();
         let mut signals = MessageStream::for_match_rule(rule, &self.conn, None).await?;
+        // A CEM that closed during the calls before takes no new session.
+        if found.is_closed() {
+            return Ok(());
+        }
         if !self
             .call::<bool>("Connect", &(&self.client_id, keep_alive.as_secs() as i32))
             .await?
@@ -430,6 +450,7 @@ impl Remote {
             return Err(zbus::Error::Failure("another CEM is connected, or the RM is not ready".into()));
         }
         let (received, messages) = async_channel::unbounded();
+        let (reply, disconnect_reply) = async_channel::bounded(1);
         let ending = Ending {
             service: &self.service,
             end: Default::default(),
@@ -439,10 +460,11 @@ impl Remote {
             remote: self.clone(),
             messages,
             end: ending.end.clone(),
+            disconnect_reply,
         };
-        if found.send(link).await.is_err() {
-            return Ok(());
-        }
+        log::info!("{}: S2 link up", self.service);
+        // A CEM that closed meanwhile drops the link here, which ends it as any dropped link.
+        let _ = found.send(link).await;
         let refused = async {
             let mut due = Timer::interval(keep_alive);
             loop {
@@ -470,11 +492,17 @@ impl Remote {
             }
             End::Failed("the D-Bus connection closed".into())
         };
-        let dropped = async {
-            ending.received.closed().await;
-            End::Failed("the CEM dropped the link".into())
+        // One way out for a link that the program dropped or disconnected and for a CEM that closed: the RM hears of each.
+        let leaving = async {
+            ending.received.closed().or(found.closed()).await;
+            let disconnect = self.call::<()>("Disconnect", &(&self.client_id,)).await;
+            if let Err(e) = &disconnect {
+                log::debug!("{}: Disconnect: {e}", self.service);
+            }
+            let _ = reply.try_send(disconnect);
+            End::Failed("the CEM left".into())
         };
-        let end = refused.or(disconnected).or(dropped).await;
+        let end = refused.or(disconnected).or(leaving).await;
         let _ = ending.end.set(end);
         Ok(())
     }
@@ -519,12 +547,15 @@ impl Drop for Ending<'_> {
     }
 }
 
-/// A connection with one RM. Dropped, its keep-alive stops, and the CEM connects to the RM again at its next retry.
+/// A connection with one RM. Dropped, the CEM sends the RM Disconnect and links with it again at the next retry, as after any link
+/// that ended.
 pub struct Link {
     remote: Remote,
     /// Closed once the link ended
     messages: Receiver<String>,
     end: Arc<OnceLock<End>>,
+    /// How the Disconnect went that the link's task sent once this end closed `messages`; nothing where the link ended before
+    disconnect_reply: Receiver<zbus::Result<()>>,
 }
 
 impl Link {
@@ -549,9 +580,7 @@ impl Link {
 
     /// Ends the link, and tells the RM unless the link ended already.
     pub async fn disconnect(self) -> zbus::Result<()> {
-        if self.messages.is_closed() {
-            return Ok(());
-        }
-        self.remote.call("Disconnect", &(&self.remote.client_id,)).await
+        self.messages.close();
+        self.disconnect_reply.recv().await.unwrap_or(Ok(()))
     }
 }

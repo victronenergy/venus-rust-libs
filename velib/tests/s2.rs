@@ -3,7 +3,7 @@ mod common;
 
 use common::{Bus, eventually, eventually_for};
 use futures_lite::FutureExt;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 use velib::blocking::{S2Rm, Service};
 use velib::s2::{self, End, Event, Link, Reason, S2};
@@ -187,10 +187,11 @@ fn link(cem: &s2::Cem) -> Link {
 
 /// The futures are Send, for a caller that spawns them on tokio.
 #[allow(dead_code)]
-fn futures_are_send(builder: s2::CemBuilder, conn: &zbus::Connection, cem: &s2::Cem, link: Link) {
+fn futures_are_send(builder: s2::CemBuilder, conn: &zbus::Connection, cem: &s2::Cem, closed: s2::Cem, link: Link) {
     fn send(_: impl Send) {}
     send(builder.start(conn));
     send(cem.next());
+    send(closed.close());
     send(link.send(""));
     send(link.receive());
     send(link.disconnect());
@@ -295,8 +296,8 @@ fn cem_links_again_after_its_link_is_dropped() {
     assert_eq!(event(&events), Event::Connected("dess".into()));
 }
 
-/// An RM that lost its CEM without a Disconnect signal.
-struct Forgetful;
+/// An RM that lost its CEM without a Disconnect signal, and that has no item to tell of a change. It tells of each Disconnect call.
+struct Forgetful(Sender<()>);
 
 #[zbus::interface(name = "com.victronenergy.S2")]
 impl Forgetful {
@@ -308,7 +309,9 @@ impl Forgetful {
         true
     }
 
-    fn disconnect(&self, _client_id: &str) {}
+    fn disconnect(&self, _client_id: &str) {
+        let _ = self.0.send(());
+    }
 
     fn keep_alive(&self, _client_id: &str) -> bool {
         false
@@ -320,11 +323,26 @@ impl Forgetful {
 fn cem_ends_the_link_when_the_rm_refuses_the_keep_alive() {
     let bus = Bus::start();
     let conn = bus.connect();
-    conn.object_server().at(PATH, Forgetful).unwrap();
+    conn.object_server().at(PATH, Forgetful(channel().0)).unwrap();
     conn.request_name(RM).unwrap();
     let cem = cem(&bus, 1);
     let link = link(&cem);
     assert_eq!(within(3, link.receive()), Some(Err(End::KeepAliveRefused)));
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_disconnects_a_dropped_link() {
+    let bus = Bus::start();
+    let conn = bus.connect();
+    let (tx, disconnects) = channel();
+    conn.object_server().at(PATH, Forgetful(tx)).unwrap();
+    conn.request_name(RM).unwrap();
+    let cem = patient_cem(&bus);
+    let link = link(&cem);
+    disconnects.try_recv().expect("one before Connect");
+    drop(link);
+    disconnects.recv_timeout(Duration::from_secs(5)).expect("one for the dropped link");
 }
 
 #[test]
@@ -414,4 +432,22 @@ fn cem_waits_for_the_retry_after_a_link_it_dropped() {
     event(&events);
     let later: Vec<_> = std::iter::from_fn(|| events.recv_timeout(Duration::from_secs(3)).ok()).collect();
     assert!(!later.contains(&Event::Connected("dess".into())), "{later:?}");
+}
+
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn cem_disconnects_every_link_when_it_closes() {
+    let bus = Bus::start();
+    let rms = [RM, "com.victronenergy.evcharger.other"].map(|name| rm_on(&bus.connect(), name));
+    let cem = patient_cem(&bus);
+    let links = [link(&cem), link(&cem)];
+    within(5, cem.close()).expect("closed");
+    for (_s, _rm, events) in &rms {
+        assert_eq!(event(events), Event::Connected("dess".into()));
+        assert_eq!(event(events), Event::Disconnected(Reason::Left));
+        assert!(quiet(events, 1), "links no more");
+    }
+    for link in links {
+        assert!(matches!(within(1, link.receive()), Some(Err(End::Failed(_)))));
+    }
 }
