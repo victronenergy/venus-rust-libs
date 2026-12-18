@@ -12,7 +12,8 @@ pub struct Controls {
     /// /MaxCurrent in A, or /MaxPower in W, as the user set it; 0: the hardware's
     pub max: i32,
     pub start_stop: bool,
-    /// /AutoStart: a car that plugs in starts charging, as /StartStop becomes 1
+    /// /AutoStart: a car that plugs in may charge at once, as /StartStop becomes 1; else it waits until the EVSE authorizes it, such
+    /// as with an RFID card, or the user starts it
     pub auto_start: bool,
 }
 
@@ -67,9 +68,9 @@ impl Controls {
         self.start_stop |= self.auto_start;
     }
 
-    /// The car left: without AutoStart, /StartStop becomes 0, so that the next car waits for a start.
+    /// The car left, which ends its session: /StartStop becomes 0, so that the next car starts only as /AutoStart allows.
     pub fn car_left(&mut self) {
-        self.start_stop &= self.auto_start;
+        self.start_stop = false;
     }
 
     /// Keeps the setpoint and maximum in the hardware's range, and the setpoint at most the maximum.
@@ -160,12 +161,10 @@ mod tests {
         c.car_came();
         assert!(c.start_stop, "AutoStart starts");
         c.car_left();
-        assert!(c.start_stop, "and stays started");
+        assert!(!c.start_stop, "the session ends");
         c.auto_start = false;
-        c.car_left();
-        assert!(!c.start_stop, "without AutoStart, the next car waits");
         c.car_came();
-        assert!(!c.start_stop);
+        assert!(!c.start_stop, "without AutoStart, the next car waits");
     }
 
     #[test]
