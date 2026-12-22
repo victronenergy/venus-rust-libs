@@ -49,3 +49,21 @@ fn hands_out_device_instances() {
     settings.set(path, "evcharger:45").unwrap();
     assert!(eventually(|| settings.current_instance("a").unwrap() == 45), "changed by the user");
 }
+
+#[test]
+#[ignore = "needs dbus-daemon, and localsettings in $LOCALSETTINGS"]
+fn reads_and_removes_a_group() {
+    let bus = Bus::start();
+    let _localsettings = bus.localsettings();
+    let settings = Settings::new(&bus.connect()).unwrap();
+    let (a, b) = ("/Settings/Test/Devices/a/Enabled", "/Settings/Test/Devices/b/Enabled");
+    settings.add(&[Setting::new(a, 1), Setting::new(b, 0)]).unwrap();
+    let group = settings.group("/Settings/Test/Devices").unwrap();
+    let mut group: Vec<_> = group.into_iter().map(|(p, v)| (p, int(v))).collect();
+    group.sort();
+    assert_eq!(group, [("a/Enabled".to_string(), 1), ("b/Enabled".to_string(), 0)]);
+    settings.remove(&[a]).unwrap();
+    assert!(eventually(|| settings.get(a).unwrap().is_none()), "gone");
+    assert_eq!(settings.group("/Settings/Test/Devices/a").unwrap().len(), 0);
+    assert!(settings.remove(&[a]).is_err(), "removed already");
+}

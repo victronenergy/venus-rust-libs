@@ -66,7 +66,33 @@ impl Settings {
 
     /// The setting's value; None if it doesn't exist.
     pub async fn get(&self, path: &str) -> zbus::Result<Option<OwnedValue>> {
-        self.0.value(path).await
+        Ok(self.0.value(path).await?.filter(exists))
+    }
+
+    /// The settings below `path`, by path relative to it, as localsettings' GetValue on a group gives them.
+    pub async fn group(&self, path: &str) -> zbus::Result<HashMap<String, OwnedValue>> {
+        let prefix = format!("{}/", path.trim_end_matches('/'));
+        self.0
+            .with_items(|items| {
+                let below = items.iter().filter(|(_, v)| exists(v));
+                let below = below.filter_map(|(p, v)| Some((p.strip_prefix(&prefix)?.to_string(), v.try_clone().ok()?)));
+                below.collect()
+            })
+            .await
+    }
+
+    /// Removes settings, such as those of a device the user removed.
+    pub async fn remove(&self, paths: &[&str]) -> zbus::Result<()> {
+        let reply = self
+            .0
+            .conn()
+            .call_method(Some(SERVICE), "/", Some("com.victronenergy.Settings"), "RemoveSettings", &(paths,))
+            .await?;
+        let results: Vec<i32> = reply.body().deserialize()?;
+        match paths.iter().zip(results).find(|(_, e)| *e != 0) {
+            Some((path, e)) => Err(zbus::Error::Failure(format!("RemoveSettings {path}: error {e}"))),
+            None => Ok(()),
+        }
     }
 
     pub async fn set<'a>(&self, path: &str, value: impl Into<Value<'a>>) -> zbus::Result<()> {
@@ -88,6 +114,11 @@ impl Settings {
         let path = instance_path(ident);
         instance(self.get(&path).await?.as_ref(), &path)
     }
+}
+
+/// A setting always has a value: localsettings sends an invalid one only for a setting it removed (`SettingObject.remove`).
+fn exists(value: &OwnedValue) -> bool {
+    !matches!(&**value, Value::Array(a) if a.is_empty())
 }
 
 fn instance_path(ident: &str) -> String {

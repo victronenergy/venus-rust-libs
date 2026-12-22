@@ -1,8 +1,8 @@
-//! Publishes a service on D-Bus: an item tree on a connection, then a well-known name. Items are never removed; set one invalid instead.
+//! Publishes a service on D-Bus: an item tree on a connection, then a well-known name.
 
 use crate::{BUS_ITEM, ItemDict, number};
 use futures_lite::future::Boxed;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 use zbus::fdo::RequestNameFlags;
@@ -135,6 +135,7 @@ pub struct Batch<'a> {
     items: &'a mut HashMap<String, Item>,
     added: Vec<String>,
     changed: HashSet<String>,
+    removed: Vec<String>,
 }
 
 impl Batch<'_> {
@@ -155,6 +156,21 @@ impl Batch<'_> {
         self.changed.insert(path.to_string());
     }
 
+    /// Removes the item at `path`, or every item below it, as for a device that is gone. Clients see each as invalid, then no longer
+    /// served.
+    pub fn remove(&mut self, path: &str) {
+        let tree = format!("{}/", path.trim_end_matches('/'));
+        let gone: Vec<String> = self.items.keys().filter(|p| *p == path || p.starts_with(&tree)).cloned().collect();
+        for p in gone {
+            self.items.remove(&p);
+            self.changed.remove(&p);
+            match self.added.iter().position(|a| *a == p) {
+                Some(i) => drop(self.added.remove(i)),
+                None => self.removed.push(p),
+            }
+        }
+    }
+
     /// Panics where the path is above or below an item: D-Bus serves a path as item or tree.
     fn item(&mut self, path: &str) -> &mut Item {
         if !self.items.contains_key(path) {
@@ -162,7 +178,11 @@ impl Batch<'_> {
             if let Some(other) = self.items.keys().find(|o| nested(o, path) || nested(path, o)) {
                 panic!("{path} and {other} can't both be items");
             }
-            self.added.push(path.to_string());
+            // Still served where it was removed in this batch
+            match self.removed.iter().position(|r| r == path) {
+                Some(i) => drop(self.removed.remove(i)),
+                None => self.added.push(path.to_string()),
+            }
             self.changed.insert(path.to_string());
         }
         self.items.entry(path.to_string()).or_default()
@@ -175,19 +195,25 @@ async fn update(conn: &Connection, items: &Shared, f: impl FnOnce(&mut Batch)) -
         items: &mut locked,
         added: Vec::new(),
         changed: HashSet::new(),
+        removed: Vec::new(),
     };
     f(&mut batch);
-    let Batch { added, changed, .. } = batch;
+    let Batch {
+        added, changed, removed, ..
+    } = batch;
+    let gone = removed.iter().map(|path| (path.clone(), value_and_text(&Item::default())));
     let changes: ItemDict = changed
         .into_iter()
         .map(|path| {
             let item = value_and_text(&locked[&path]);
             (path, item)
         })
+        .chain(gone)
         .collect();
     for path in added {
         export(conn, items, &path).await?;
     }
+    unexport(conn, &locked, &removed).await?;
     if changes.is_empty() {
         return Ok(());
     }
@@ -210,6 +236,24 @@ async fn export(conn: &Connection, items: &Shared, path: &str) -> zbus::Result<(
     }
     for (i, _) in path.match_indices('/').skip(1) {
         server.at(&path[..i], Tree::new(&path[..i], items)).await?;
+    }
+    Ok(())
+}
+
+/// Stops serving removed items, and the trees above them that hold no other item.
+async fn unexport(conn: &Connection, items: &HashMap<String, Item>, removed: &[String]) -> zbus::Result<()> {
+    let server = conn.object_server();
+    let mut trees = BTreeSet::new();
+    for path in removed {
+        server.remove::<Leaf, _>(path.as_str()).await?;
+        trees.extend(path.match_indices('/').skip(1).map(|(i, _)| &path[..i]));
+    }
+    // The deepest first, as a tree's node goes only once nothing is below it
+    for tree in trees.into_iter().rev() {
+        let prefix = format!("{tree}/");
+        if !items.keys().any(|p| p.starts_with(&prefix)) {
+            server.remove::<Tree, _>(tree).await?;
+        }
     }
     Ok(())
 }
@@ -242,14 +286,15 @@ struct Leaf {
     items: Shared,
 }
 
+/// A call may wait for the items while its item is removed: it then finds an invalid one, not writable.
 #[interface(name = "com.victronenergy.BusItem")]
 impl Leaf {
     async fn get_value(&self) -> OwnedValue {
-        wire(&self.items.lock().await[&self.path])
+        wire(self.items.lock().await.get(&self.path).unwrap_or(&Item::default()))
     }
 
     async fn get_text(&self) -> String {
-        text(&self.items.lock().await[&self.path])
+        text(self.items.lock().await.get(&self.path).unwrap_or(&Item::default()))
     }
 
     /// 0: taken, 1: not writable, 2: refused, as in velib_python.
@@ -260,7 +305,9 @@ impl Leaf {
         };
         let on_set = {
             let items = self.items.lock().await;
-            let item = &items[&self.path];
+            let Some(item) = items.get(&self.path) else {
+                return Ok(1);
+            };
             match &item.on_set {
                 None => return Ok(1),
                 Some(_) if item.value == value => return Ok(0),
@@ -270,7 +317,12 @@ impl Leaf {
         if !on_set(value.clone()).await {
             return Ok(2);
         }
-        update(conn, &self.items, |batch| batch.set(&self.path, value)).await?;
+        update(conn, &self.items, |batch| {
+            if batch.items.contains_key(&self.path) {
+                batch.set(&self.path, value)
+            }
+        })
+        .await?;
         Ok(0)
     }
 }
@@ -339,6 +391,7 @@ mod tests {
             items,
             added: Vec::new(),
             changed: HashSet::new(),
+            removed: Vec::new(),
         };
         batch.set(path, 1);
     }
@@ -349,6 +402,25 @@ mod tests {
         let mut items = HashMap::new();
         add(&mut items, "/A");
         add(&mut items, "/A/B");
+    }
+
+    #[test]
+    fn removes_what_it_added_in_the_same_batch_without_serving_it() {
+        let mut items = HashMap::new();
+        add(&mut items, "/Devices/a/Name");
+        let mut batch = Batch {
+            items: &mut items,
+            added: Vec::new(),
+            changed: HashSet::new(),
+            removed: Vec::new(),
+        };
+        batch.set("/Devices/b/Name", 1);
+        batch.remove("/Devices");
+        assert_eq!(batch.removed, ["/Devices/a/Name"], "b was never served");
+        assert!(batch.added.is_empty() && batch.changed.is_empty());
+        batch.set("/Devices/a/Name", 2);
+        assert!(batch.removed.is_empty() && batch.added.is_empty(), "still served");
+        assert!(batch.changed.contains("/Devices/a/Name"));
     }
 
     #[test]

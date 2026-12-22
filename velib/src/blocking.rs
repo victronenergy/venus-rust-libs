@@ -132,6 +132,14 @@ impl Settings {
         block_on(self.0.get(path))
     }
 
+    pub fn group(&self, path: &str) -> zbus::Result<std::collections::HashMap<String, OwnedValue>> {
+        block_on(self.0.group(path))
+    }
+
+    pub fn remove(&self, paths: &[&str]) -> zbus::Result<()> {
+        block_on(self.0.remove(paths))
+    }
+
     pub fn set<'a>(&self, path: &str, value: impl Into<Value<'a>>) -> zbus::Result<()> {
         block_on(self.0.set(path, value))
     }

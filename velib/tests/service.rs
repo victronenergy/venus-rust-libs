@@ -126,6 +126,38 @@ fn aiovelib_follows_the_service() {
 }
 
 #[test]
+#[ignore = "needs dbus-daemon, and python3 with aiovelib and dbus-fast or dbus-next"]
+fn removes_items_and_their_trees() {
+    let bus = Bus::start();
+    let s = charger(&bus.connect());
+    s.set("/Devices/a/Name", "A").unwrap();
+    s.set("/Devices/a/Enabled", 1).unwrap();
+    s.set("/Devices/b/Name", "B").unwrap();
+    let monitor = bus.python("monitor.py", &[velib::evcharger::PREFIX.trim_end_matches('.')]);
+    s.register().unwrap();
+    monitor.line();
+    s.update(|b| b.remove("/Devices/a")).unwrap();
+    assert_eq!(
+        monitor.line(),
+        r#"{"/Devices/a/Enabled": null, "/Devices/a/Name": null}"#,
+        "invalid first"
+    );
+    assert!(
+        call(&bus, "/Devices/a/Name", "GetValue", &[]).contains("Unknown"),
+        "no longer served"
+    );
+    assert!(call(&bus, "/Devices/a", "GetValue", &[]).contains("Unknown"), "nor its tree");
+    assert_eq!(call(&bus, "/Devices", "GetValue", &[]), r#"v a{sv} 1 "b/Name" s "B""#);
+    s.update(|b| b.remove("/Devices/b/Name")).unwrap();
+    assert!(
+        call(&bus, "/Devices", "GetValue", &[]).contains("Unknown"),
+        "the tree above, once empty"
+    );
+    s.set("/Devices/a/Name", "A again").unwrap();
+    assert_eq!(call(&bus, "/Devices/a/Name", "GetValue", &[]), r#"v s "A again""#, "served again");
+}
+
+#[test]
 #[ignore = "needs dbus-daemon"]
 fn items_changed_expects_no_reply() {
     let bus = Bus::start();
