@@ -55,10 +55,15 @@ impl Controls {
         }
     }
 
-    /// /Mode: a switch to Manual stops charging until the user starts it at the setpoint.
+    /// /Mode: a switch to Manual stops charging until the user starts it at the setpoint; a switch to Auto starts it with
+    /// AutoStart, as a car that plugs in does, so that the system decides when it charges.
     pub fn set_mode(&mut self, mode: i32) {
-        if mode == MANUAL && self.mode != MANUAL {
-            self.start_stop = false;
+        if mode != self.mode {
+            match mode {
+                MANUAL => self.start_stop = false,
+                AUTO => self.car_came(),
+                _ => {}
+            }
         }
         self.mode = mode;
     }
@@ -176,7 +181,22 @@ mod tests {
         c.set_mode(MANUAL);
         assert!(c.start_stop, "the same mode changes nothing");
         c.set_mode(AUTO);
-        assert!(c.start_stop, "nor does Auto");
+        assert!(c.start_stop, "Auto keeps a start");
+    }
+
+    #[test]
+    fn auto_starts_with_auto_start() {
+        let mut c = AUTO_ON;
+        c.set_mode(MANUAL);
+        c.set_mode(AUTO);
+        assert!(c.start_stop, "AutoStart starts");
+        c.start_stop = false;
+        c.set_mode(AUTO);
+        assert!(!c.start_stop, "only on a switch");
+        c.auto_start = false;
+        c.set_mode(MANUAL);
+        c.set_mode(AUTO);
+        assert!(!c.start_stop, "without AutoStart, Auto waits for a start");
     }
 
     #[test]
