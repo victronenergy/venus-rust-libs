@@ -106,9 +106,13 @@ impl S2Evse {
         self.with_rm(|rm, now| rm.set_storage(storage, now));
     }
 
-    /// The EVSE's power in W, positive for charging: per phase where the meter has it, else the total, as on a DC EVSE.
+    /// The EVSE's power in W, positive for charging: per phase where the meter has it, else the total, as on a DC EVSE. Without a value
+    /// it does nothing.
     pub fn measured(&self, total: Option<f64>, phases: [Option<f64>; 3]) {
-        self.with_rm(|rm, now| rm.measured(s2_evse::power_values(total, phases), now));
+        let values = s2_evse::power_values(total, phases);
+        if !values.is_empty() {
+            self.with_rm(|rm, now| rm.measured(values, now));
+        }
     }
 
     /// Whether the EVSE took the limit; see [`ResourceManager::executed`].
@@ -202,6 +206,7 @@ impl State {
                         }
                     }
                 }
+                self.show();
                 Vec::new()
             }
         };
@@ -216,20 +221,24 @@ impl State {
         })
     }
 
-    /// Queues the messages, then what the service shows after them, and wakes next().
+    /// Queues the messages, then what the service shows after them, and wakes next(). Only a message or the CEM's connection changes who
+    /// steers.
     fn queue(&mut self, out: Vec<Message>) {
+        for m in &out {
+            let _ = self.jobs.try_send(Job::Send(self.session, s2_evse::to_json(m)));
+        }
+        if !out.is_empty() {
+            self.show();
+        }
+        let _ = self.changed.try_send(());
+    }
+
+    fn show(&self) {
         let shown = Shown {
             steering: self.rm.steering(),
             cem: self.cem.clone(),
         };
-        for job in out
-            .iter()
-            .map(|m| Job::Send(self.session, s2_evse::to_json(m)))
-            .chain([Job::Show(shown)])
-        {
-            let _ = self.jobs.try_send(job);
-        }
-        let _ = self.changed.try_send(());
+        let _ = self.jobs.try_send(Job::Show(shown));
     }
 }
 
@@ -247,13 +256,9 @@ async fn do_jobs(jobs: Receiver<Job>, state: Arc<Mutex<State>>, transport: Arc<R
             Job::Show(shown) => service.update(|b| shown.set(b)).await,
             Job::Tick => {
                 let mut state = state.lock().unwrap();
+                // Also without messages: the limit can change with time alone, as in a power envelope.
                 let out = state.rm.tick(Utc::now());
-                if out.is_empty() {
-                    // The limit can change with time alone, as in a power envelope.
-                    let _ = state.changed.try_send(());
-                } else {
-                    state.queue(out);
-                }
+                state.queue(out);
                 Ok(())
             }
         };

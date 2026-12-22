@@ -154,6 +154,17 @@ fn sends_in_order() {
     assert_eq!(measured, powers);
 }
 
+#[test]
+#[ignore = "needs dbus-daemon"]
+fn sends_no_empty_measurement() {
+    let bus = Bus::start();
+    let (_s, evse) = evse(&bus);
+    let (_cem, link, _) = steer_with_dess(&bus, &evse);
+    evse.measured(None, [None; 3]);
+    evse.measured(Some(1.0), [None; 3]);
+    assert_eq!(receive(&link)["values"][0]["value"], 1.0);
+}
+
 /// A CEM "ol" that calls the RM by hand, so it sends no keep-alives
 struct Cem(zbus::blocking::Connection);
 
