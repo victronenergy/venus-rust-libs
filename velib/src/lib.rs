@@ -7,7 +7,6 @@
 #[cfg(feature = "blocking-api")]
 pub mod blocking;
 pub mod client;
-pub mod evcharger;
 pub mod s2;
 pub mod service;
 pub mod settings;

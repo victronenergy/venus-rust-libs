@@ -1,6 +1,7 @@
-//! The com.victronenergy.evcharger service.
+//! The com.victronenergy.evcharger service: its paths, the texts of its items, and what the user sets on it. See
+//! <https://github.com/victronenergy/venus/wiki/dbus#evcharger>.
 
-use crate::{Batch, number, unit};
+use velib::{Batch, number, unit};
 
 pub mod controls;
 

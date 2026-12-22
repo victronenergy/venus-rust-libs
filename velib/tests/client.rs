@@ -85,7 +85,7 @@ fn lists_services_by_prefix() {
     let _b = bus.python("evcharger.py", &["com.victronenergy.evcharger.b"]);
     let _a = bus.python("evcharger.py", &["com.victronenergy.evcharger.a"]);
     let _grid = bus.python("evcharger.py", &["com.victronenergy.grid.c"]);
-    let names = services(&bus.connect(), velib::evcharger::PREFIX).unwrap();
+    let names = services(&bus.connect(), "com.victronenergy.evcharger.").unwrap();
     assert_eq!(names, ["com.victronenergy.evcharger.a", "com.victronenergy.evcharger.b"]);
 }
 

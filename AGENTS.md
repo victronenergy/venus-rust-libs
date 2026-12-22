@@ -9,11 +9,14 @@ the public victronenergy repositories.
 
 ## Crates
 
+- evcharger: the com.victronenergy.evcharger service on velib. What is
+  particular to one service lives in a crate of its own, not in velib.
 - s2-evse: an S2 resource manager for an EVSE. It does no I/O and knows no
   transport or platform; keep it so. The S2 types come from `s2energy`.
 - velib: Venus OS D-Bus services through the item API
-  (com.victronenergy.BusItem). Behave as velib_python and aiovelib do;
-  aiovelib is the reference.
+  (com.victronenergy.BusItem), and the S2 interface. Behave as velib_python
+  and aiovelib do; aiovelib is the reference. Nothing particular to one
+  service.
 
 ## Build and test
 
@@ -27,7 +30,8 @@ the public victronenergy repositories.
   needs dbus-python, PyGObject, lxml and psutil.
   `.github/workflows/ci.yml` sets this up.
 - The tests run on the default runtime, async-io. For tokio, check that it
-  builds: `cargo clippy -p velib --no-default-features --features tokio,blocking-api --all-targets -- -D warnings`.
+  builds: `cargo clippy -p velib --no-default-features --features tokio,blocking-api --all-targets -- -D warnings`,
+  and the same for evcharger with `--features tokio`.
 - GX devices are armv7: also build for `armv7-unknown-linux-gnueabihf`.
 
 ## Writing

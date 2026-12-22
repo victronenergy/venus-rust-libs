@@ -16,6 +16,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo clippy -p velib --no-default-features --features tokio,blocking-api --all-targets -- -D warnings
+      - run: cargo clippy -p evcharger --no-default-features --features tokio --all-targets -- -D warnings
       - run: cargo build --target armv7-unknown-linux-gnueabihf
 
   test:

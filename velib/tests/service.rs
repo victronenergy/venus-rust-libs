@@ -104,7 +104,7 @@ fn set_value_returns_what_vedbus_returns() {
 fn aiovelib_follows_the_service() {
     let bus = Bus::start();
     let s = charger(&bus.connect());
-    let monitor = bus.python("monitor.py", &[velib::evcharger::PREFIX.trim_end_matches('.')]);
+    let monitor = bus.python("monitor.py", &["com.victronenergy.evcharger"]);
     s.register().unwrap();
     assert_eq!(
         monitor.line(),
@@ -136,7 +136,7 @@ fn removes_items_and_their_trees() {
     s.set("/Devices/a/Name", "A").unwrap();
     s.set("/Devices/a/Enabled", 1).unwrap();
     s.set("/Devices/b/Name", "B").unwrap();
-    let monitor = bus.python("monitor.py", &[velib::evcharger::PREFIX.trim_end_matches('.')]);
+    let monitor = bus.python("monitor.py", &["com.victronenergy.evcharger"]);
     s.register().unwrap();
     monitor.line();
     s.update(|b| b.remove("/Devices/a")).unwrap();

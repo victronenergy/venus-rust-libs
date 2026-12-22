@@ -1,0 +1,16 @@
+[package]
+name = "evcharger"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+description = "The Venus OS com.victronenergy.evcharger service: its paths, texts and controls"
+license = "MIT"
+
+[features]
+default = ["async-io"]
+# velib's runtime: zbus's own (async-io), or tokio's
+async-io = ["velib/async-io"]
+tokio = ["velib/tokio"]
+
+[dependencies]
+velib = { path = "../velib", default-features = false }
