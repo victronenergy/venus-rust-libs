@@ -9,15 +9,20 @@ the public victronenergy repositories.
 
 ## Crates
 
-- evcharger: the com.victronenergy.evcharger service on velib, with S2Evse
-  (feature s2) on s2-evse. What is
-  particular to one service lives in a crate of its own, not in velib.
-- s2-evse: an S2 resource manager for an EVSE. It does no I/O and knows no
-  transport or platform; keep it so. The S2 types come from `s2energy`.
-- velib: Venus OS D-Bus services through the item API
-  (com.victronenergy.BusItem), and the S2 interface. Behave as velib_python
-  and aiovelib do; aiovelib is the reference. Nothing particular to one
-  service.
+Put code in the crate it belongs to:
+
+- velib: D-Bus for any Venus OS service: the item API
+  (com.victronenergy.BusItem), as client and as service, and the S2
+  interface as transport. Behave as velib_python and aiovelib do; aiovelib
+  is the reference. Nothing particular to one kind of service, and no S2
+  logic.
+- s2-evse: what an EVSE's S2 resource manager answers and decides. It does
+  no I/O and knows no transport or platform; keep it so. The S2 types come
+  from `s2energy`.
+- evcharger: what is particular to com.victronenergy.evcharger: its paths,
+  texts and the rules of what the user sets. With the feature s2, S2Evse
+  joins velib's S2 interface to s2-evse and shows who steers. A service of
+  another kind gets a crate of its own, not a module in velib.
 
 ## Build and test
 
