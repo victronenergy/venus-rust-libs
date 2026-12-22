@@ -15,7 +15,7 @@ mod value;
 
 pub use client::Client;
 pub use service::{Batch, IntoValue, Service};
-pub use value::{ItemDict, Items, number, values};
+pub use value::{ItemDict, Items, number, unit, values};
 
 pub const BUS_ITEM: &str = "com.victronenergy.BusItem";
 

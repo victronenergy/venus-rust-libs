@@ -1,7 +1,6 @@
 //! The com.victronenergy.evcharger service.
 
-use crate::{Batch, number};
-use zbus::zvariant::Value;
+use crate::{Batch, number, unit};
 
 pub mod controls;
 
@@ -32,11 +31,6 @@ pub mod gx_auto {
             _ => 100,
         }
     }
-}
-
-/// GetText of a number with its unit, such as "7.0 A".
-pub fn unit(decimals: usize, symbol: &'static str) -> impl Fn(&Value) -> String + Send + Sync {
-    move |v: &Value| format!("{:.decimals$} {symbol}", number(v).unwrap_or_default())
 }
 
 /// GetText of the items every evcharger service has, as dbus-mqtt-integrations shows the EV Charging Station. Makes the items, invalid,

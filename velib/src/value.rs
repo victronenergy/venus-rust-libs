@@ -22,6 +22,11 @@ pub fn number(v: &Value) -> Option<f64> {
     })
 }
 
+/// GetText of a number with its unit, for [`crate::Batch::text`], such as "7.0 A".
+pub fn unit(decimals: usize, symbol: &'static str) -> impl Fn(&Value) -> String + Send + Sync {
+    move |v: &Value| format!("{:.decimals$} {symbol}", number(v).unwrap_or_default())
+}
+
 /// The values out of an item dictionary, by path with a leading slash: Node-RED's virtual devices leave it out in some of their
 /// ItemsChanged.
 pub fn values(dict: ItemDict) -> Items {
