@@ -3,7 +3,7 @@ name = "evcharger"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
-description = "The Venus OS com.victronenergy.evcharger service: its paths, texts and controls"
+description = "The Venus OS com.victronenergy.evcharger service: its paths, texts, controls and S2 resource manager"
 license = "MIT"
 
 [features]
@@ -11,6 +11,23 @@ default = ["async-io"]
 # velib's runtime: zbus's own (async-io), or tokio's
 async-io = ["velib/async-io"]
 tokio = ["velib/tokio"]
+# The S2 resource manager of an EVSE, for the services that offer one
+s2 = ["dep:async-channel", "dep:async-io", "dep:chrono", "dep:futures-lite", "dep:log", "dep:s2-evse", "dep:zbus"]
+# S2Evse for callers of velib's blocking API
+blocking-api = ["s2", "velib/blocking-api"]
 
 [dependencies]
+async-channel = { version = "2", optional = true }
+async-io = { version = "2", optional = true }
+chrono = { version = "0.4", optional = true }
+futures-lite = { version = "2", optional = true }
+log = { version = "0.4.20", optional = true }
+s2-evse = { path = "../s2-evse", optional = true }
 velib = { path = "../velib", default-features = false }
+zbus = { version = "5", default-features = false, optional = true }
+
+[dev-dependencies]
+async-io = "2"
+evcharger = { path = ".", default-features = false, features = ["blocking-api"] }
+futures-lite = "2"
+serde_json = "1"

@@ -352,7 +352,16 @@ dependencies = [
 name = "evcharger"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "async-io",
+ "chrono",
+ "evcharger",
+ "futures-lite",
+ "log",
+ "s2-evse",
+ "serde_json",
  "velib",
+ "zbus",
 ]
 
 [[package]]

@@ -1,9 +1,14 @@
 //! The com.victronenergy.evcharger service: its paths, the texts of its items, and what the user sets on it. See
 //! <https://github.com/victronenergy/venus/wiki/dbus#evcharger>.
+//!
+//! The feature `s2` adds [`s2`], the S2 resource manager of a service, and `blocking-api` its methods for callers of velib's blocking
+//! API.
 
 use velib::{Batch, number, unit};
 
 pub mod controls;
+#[cfg(feature = "s2")]
+pub mod s2;
 
 pub const PREFIX: &str = "com.victronenergy.evcharger.";
 

@@ -9,7 +9,8 @@ the public victronenergy repositories.
 
 ## Crates
 
-- evcharger: the com.victronenergy.evcharger service on velib. What is
+- evcharger: the com.victronenergy.evcharger service on velib, with S2Evse
+  (feature s2) on s2-evse. What is
   particular to one service lives in a crate of its own, not in velib.
 - s2-evse: an S2 resource manager for an EVSE. It does no I/O and knows no
   transport or platform; keep it so. The S2 types come from `s2energy`.
@@ -31,7 +32,7 @@ the public victronenergy repositories.
   `.github/workflows/ci.yml` sets this up.
 - The tests run on the default runtime, async-io. For tokio, check that it
   builds: `cargo clippy -p velib --no-default-features --features tokio,blocking-api --all-targets -- -D warnings`,
-  and the same for evcharger with `--features tokio`.
+  and the same for evcharger with `--features tokio,blocking-api`.
 - GX devices are armv7: also build for `armv7-unknown-linux-gnueabihf`.
 
 ## Writing
