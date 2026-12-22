@@ -210,10 +210,11 @@ async fn update(conn: &Connection, items: &Shared, f: impl FnOnce(&mut Batch)) -
         })
         .chain(gone)
         .collect();
+    // Removed first, as an added item may take the place of a removed tree, or the reverse
+    unexport(conn, &locked, &removed).await?;
     for path in added {
         export(conn, items, &path).await?;
     }
-    unexport(conn, &locked, &removed).await?;
     if changes.is_empty() {
         return Ok(());
     }

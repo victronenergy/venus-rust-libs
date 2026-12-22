@@ -155,6 +155,18 @@ fn removes_items_and_their_trees() {
     );
     s.set("/Devices/a/Name", "A again").unwrap();
     assert_eq!(call(&bus, "/Devices/a/Name", "GetValue", &[]), r#"v s "A again""#, "served again");
+    s.update(|b| {
+        b.remove("/Devices/a/Name");
+        b.set("/Devices/a", 1);
+    })
+    .unwrap();
+    assert_eq!(call(&bus, "/Devices/a", "GetValue", &[]), "v i 1", "a tree that became an item");
+    s.update(|b| {
+        b.remove("/Devices/a");
+        b.set("/Devices/a/Name", "A");
+    })
+    .unwrap();
+    assert_eq!(call(&bus, "/Devices/a/Name", "GetValue", &[]), r#"v s "A""#, "and back");
 }
 
 #[test]
