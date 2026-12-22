@@ -80,6 +80,11 @@ impl Service {
         block_on(crate::Service::new(conn.inner(), name)).map(Service)
     }
 
+    /// The async service, for what a crate adds to it, such as an S2 resource manager.
+    pub fn inner(&self) -> &crate::Service {
+        &self.0
+    }
+
     pub fn register(&self) -> zbus::Result<()> {
         block_on(self.0.register())
     }

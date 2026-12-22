@@ -120,8 +120,14 @@ impl Service {
         .await
     }
 
-    pub(crate) fn conn(&self) -> &Connection {
+    /// The connection that serves the service, for the tasks of a crate built on it.
+    pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// The service's D-Bus name, for log lines.
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// Makes the changes in `f`, and sends them in one ItemsChanged. `f` must not call the service.
