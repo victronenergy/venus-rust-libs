@@ -259,6 +259,28 @@ async fn unexport(conn: &Connection, items: &HashMap<String, Item>, removed: &[S
     Ok(())
 }
 
+/// A number `value` in the type of the number `like`, as a client may write one in a type of
+/// its own, such as a Double for an Int32; None where that type can't hold it. Anything else as
+/// it is.
+fn in_type_of(like: &Value, value: OwnedValue) -> Option<OwnedValue> {
+    let (Some(_), Some(n)) = (number(like), number(&value)) else {
+        return Some(value);
+    };
+    let whole = (n.fract() == 0.0 && n.abs() < 2f64.powi(63)).then_some(n as i64);
+    let value = match like {
+        Value::F64(_) => Value::F64(n),
+        Value::U8(_) => Value::U8(whole?.try_into().ok()?),
+        Value::I16(_) => Value::I16(whole?.try_into().ok()?),
+        Value::U16(_) => Value::U16(whole?.try_into().ok()?),
+        Value::I32(_) => Value::I32(whole?.try_into().ok()?),
+        Value::U32(_) => Value::U32(whole?.try_into().ok()?),
+        Value::I64(_) => Value::I64(whole?),
+        Value::U64(_) => Value::U64(whole?.try_into().ok()?),
+        _ => return Some(value),
+    };
+    value.try_into().ok()
+}
+
 /// An empty array of i32 for invalid, as velib_python sends it.
 fn wire(item: &Item) -> OwnedValue {
     let invalid = || Value::from(Vec::<i32>::new()).try_into().unwrap();
@@ -298,22 +320,31 @@ impl Leaf {
         text(self.items.lock().await.get(&self.path).unwrap_or(&Item::default()))
     }
 
-    /// 0: taken, 1: not writable, 2: refused, as in velib_python.
+    /// 0: taken, 1: not writable, 2: refused, as in velib_python. A number goes in the type of
+    /// the item's number, which its readers expect.
     async fn set_value(&self, #[zbus(connection)] conn: &Connection, value: OwnedValue) -> zbus::fdo::Result<i32> {
         let value = match &*value {
             Value::Array(a) if a.is_empty() => None,
             _ => Some(value),
         };
-        let on_set = {
+        let (on_set, value) = {
             let items = self.items.lock().await;
             let Some(item) = items.get(&self.path) else {
                 return Ok(1);
             };
-            match &item.on_set {
+            let value = match (value, item.value.as_deref()) {
+                (Some(value), Some(like)) => match in_type_of(like, value) {
+                    Some(value) => Some(value),
+                    None => return Ok(2),
+                },
+                (value, _) => value,
+            };
+            let on_set = match &item.on_set {
                 None => return Ok(1),
                 Some(_) if item.value == value => return Ok(0),
                 Some(on_set) => on_set.clone(),
-            }
+            };
+            (on_set, value)
         };
         if !on_set(value.clone()).await {
             return Ok(2);
@@ -386,6 +417,27 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_a_number_in_the_items_type() {
+        let owned = |v: Value| OwnedValue::try_from(v).unwrap();
+        for (like, value, expected) in [
+            (Value::I32(0), Value::F64(1.0), Some(Value::I32(1))),
+            (Value::I32(0), Value::U8(1), Some(Value::I32(1))),
+            (Value::I32(0), Value::U64(1), Some(Value::I32(1))),
+            (Value::I32(0), Value::F64(0.5), None),
+            (Value::I32(0), Value::F64(f64::NAN), None),
+            (Value::I32(0), Value::I64(1 << 40), None),
+            (Value::U8(0), Value::I32(-1), None),
+            (Value::F64(0.0), Value::I32(2), Some(Value::F64(2.0))),
+            (Value::U64(0), Value::F64(1e19), None),
+            (Value::I32(0), Value::from("1"), Some(Value::from("1"))),
+            (Value::from("a"), Value::I32(1), Some(Value::I32(1))),
+        ] {
+            let what = format!("{value:?} for {like:?}");
+            assert_eq!(in_type_of(&like, owned(value)), expected.map(owned), "{what}");
+        }
+    }
 
     fn add(items: &mut HashMap<String, Item>, path: &str) {
         let mut batch = Batch {

@@ -88,12 +88,15 @@ fn set_value_returns_what_vedbus_returns() {
         ("/SetCurrent", ["i", "10"], "i 0", "10 A"),
         ("/CustomName", ["s", "Carport"], "i 0", "Carport"),
         ("/CustomName", ["ai", "0"], "i 0", ""),
+        ("/SetCurrent", ["d", "12"], "i 0", "12 A"),
+        ("/SetCurrent", ["d", "12.5"], "i 2", "12 A"),
     ] {
         let set = call(&bus, path, "SetValue", &[&["v"], &value[..]].concat());
         assert_eq!(set, result, "SetValue {path} {value:?}");
         let get = call(&bus, path, "GetText", &[]);
         assert_eq!(get, format!("s \"{text}\""), "after SetValue {path} {value:?}");
     }
+    assert_eq!(call(&bus, "/SetCurrent", "GetValue", &[]), "v i 12", "in the item's type");
 }
 
 #[test]
