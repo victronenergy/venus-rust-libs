@@ -26,10 +26,10 @@ pub struct Limit {
     pub phases: Option<u8>,
 }
 
-/// The RM at [`RM_PATH`] of a service. It answers the CEM itself, and shows on the service whether the CEM steers ([`ACTIVE`]) and which
-/// CEM is connected ([`gx_auto::SOURCE`], [`gx_auto::SOURCE_NAME`]). Messages go out in order on a task of the service's connection, so
-/// that no caller waits for D-Bus; the task also executes the CEM's timed instructions. Dropping it stops nothing: the RM serves for
-/// the life of the connection.
+/// The RM at [`RM_PATH`] of a service. It answers the CEM itself, and shows on the service whether the CEM steers ([`ACTIVE`],
+/// [`gx_auto::ENABLED`]) and which CEM is connected ([`gx_auto::SOURCE`], [`gx_auto::SOURCE_NAME`]). Messages go out in order on a task
+/// of the service's connection, so that no caller waits for D-Bus; the task also executes the CEM's timed instructions. Dropping it stops
+/// nothing: the RM serves for the life of the connection.
 pub struct S2Evse {
     state: Arc<Mutex<State>>,
     transport: Arc<Rm>,
@@ -67,6 +67,7 @@ struct Shown {
 impl Shown {
     fn set(&self, b: &mut Batch) {
         b.set(ACTIVE, self.steering as i32);
+        b.set(gx_auto::ENABLED, self.steering.then_some(1));
         b.set(gx_auto::SOURCE, self.cem.as_deref().map(gx_auto::source));
         b.set(gx_auto::SOURCE_NAME, self.cem.as_deref());
     }

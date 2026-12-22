@@ -116,10 +116,8 @@ fn charge(received: &[Value], factor: f64, at: chrono::DateTime<chrono::Utc>) ->
 fn answers_a_cem_and_shows_it() {
     let bus = Bus::start();
     let (s, evse) = evse(&bus);
-    assert_eq!(
-        (item(&s, ACTIVE), item(&s, gx_auto::SOURCE), item(&s, gx_auto::SOURCE_NAME)),
-        (int(0), None, None)
-    );
+    let shown = || [ACTIVE, gx_auto::ENABLED, gx_auto::SOURCE, gx_auto::SOURCE_NAME].map(|p| item(&s, p));
+    assert_eq!(shown(), [int(0), None, None, None]);
     let (_cem, link, received) = steer_with_dess(&bus, &evse);
     let types: Vec<&str> = received.iter().map(|m| m["message_type"].as_str().unwrap()).collect();
     let expected = [
@@ -133,13 +131,9 @@ fn answers_a_cem_and_shows_it() {
     ];
     assert_eq!((types, &received[0]["role"]), (expected.to_vec(), &json!("RM")));
     assert!(eventually(|| item(&s, ACTIVE) == int(1)));
-    assert_eq!(
-        (item(&s, gx_auto::SOURCE), item(&s, gx_auto::SOURCE_NAME)),
-        (int(gx_auto::source("dess")), text("dess"))
-    );
+    assert_eq!(shown(), [int(1), int(1), int(gx_auto::source("dess")), text("dess")]);
     block_on(link.disconnect()).unwrap();
-    assert!(eventually(|| item(&s, gx_auto::SOURCE_NAME).is_none()));
-    assert_eq!((item(&s, ACTIVE), item(&s, gx_auto::SOURCE)), (int(0), None));
+    assert!(eventually(|| shown() == [int(0), None, None, None]));
     assert_eq!(within(evse.next()), Some(None));
 }
 
@@ -201,6 +195,7 @@ fn a_lost_cem_holds_the_evse_until_it_ends() {
             eventually_for(4, || item(&s, ACTIVE) == int(0) && item(&s, gx_auto::SOURCE) == source),
             "{case}"
         );
+        assert_eq!(item(&s, gx_auto::ENABLED), None, "{case}");
         assert_eq!(within_ms(200, evse.next()), None, "{case}: still in standby");
         block_on(evse.end("Offline")).unwrap();
         assert_eq!(within(evse.next()), Some(None), "{case}");
