@@ -55,13 +55,14 @@ impl Controls {
         }
     }
 
-    /// /Mode: a switch to Manual stops charging until the user starts it at the setpoint; a switch to Auto starts it with
-    /// AutoStart, as a car that plugs in does, so that the system decides when it charges.
-    pub fn set_mode(&mut self, mode: i32) {
+    /// /Mode: a switch to Manual stops charging until the user starts it at the setpoint; a switch to Auto with a `car` plugged in
+    /// starts it with AutoStart, as a car that plugs in does, so that the system decides when it charges. Without a car, the next one
+    /// starts as AutoStart allows.
+    pub fn set_mode(&mut self, mode: i32, car: bool) {
         if mode != self.mode {
             match mode {
                 MANUAL => self.start_stop = false,
-                AUTO => self.car_came(),
+                AUTO if car => self.car_came(),
                 _ => {}
             }
         }
@@ -175,27 +176,30 @@ mod tests {
     #[test]
     fn manual_stops_charging() {
         let mut c = AUTO_ON;
-        c.set_mode(MANUAL);
+        c.set_mode(MANUAL, true);
         assert!(!c.start_stop, "Manual waits for a start");
         c.start_stop = true;
-        c.set_mode(MANUAL);
+        c.set_mode(MANUAL, true);
         assert!(c.start_stop, "the same mode changes nothing");
-        c.set_mode(AUTO);
+        c.set_mode(AUTO, true);
         assert!(c.start_stop, "Auto keeps a start");
     }
 
     #[test]
-    fn auto_starts_with_auto_start() {
+    fn auto_starts_a_car_with_auto_start() {
         let mut c = AUTO_ON;
-        c.set_mode(MANUAL);
-        c.set_mode(AUTO);
+        c.set_mode(MANUAL, true);
+        c.set_mode(AUTO, true);
         assert!(c.start_stop, "AutoStart starts");
         c.start_stop = false;
-        c.set_mode(AUTO);
+        c.set_mode(AUTO, true);
         assert!(!c.start_stop, "only on a switch");
+        c.set_mode(MANUAL, false);
+        c.set_mode(AUTO, false);
+        assert!(!c.start_stop, "without a car, the next car starts");
         c.auto_start = false;
-        c.set_mode(MANUAL);
-        c.set_mode(AUTO);
+        c.set_mode(MANUAL, true);
+        c.set_mode(AUTO, true);
         assert!(!c.start_stop, "without AutoStart, Auto waits for a start");
     }
 
